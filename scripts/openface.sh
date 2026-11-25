@@ -21,7 +21,7 @@ mkdir -p "$input" "$temporary" "$results"
 process_movie() (
   movie=$1
   name=${movie##*/}
-  name=${name%.mp4}
+  name=${name%.*}
   # Publish only a successful CSV; keep all auxiliary output isolated.
   work=$(mktemp -d "$temporary/.openface.XXXXXX")
   trap 'rm -rf -- "$work"' EXIT
@@ -42,21 +42,22 @@ if (($#)); then
     exit 2
   fi
   movie="$input/$name.mp4"
-  test -f "$movie" || { echo "Movie not found: $movie" >&2; exit 1; }
+  if [[ ! -f "$movie" ]]; then movie="$input/$name.mov"; fi
+  test -f "$movie" || { echo "Movie not found: $name" >&2; exit 1; }
   process_movie "$movie"
   exit 0
 fi
 
 # No argument retains the original batch behavior.
 shopt -s nullglob
-movies=("$input"/*.mp4)
+movies=("$input"/*.mp4 "$input"/*.mov)
 if (("${#movies[@]}" == 0)); then
-  echo "No .mp4 videos found in $input" >&2
+  echo "No .mp4/.mov videos found in $input" >&2
   exit 1
 fi
 for movie in "${movies[@]}"; do
   name=${movie##*/}
-  name=${name%.mp4}
+  name=${name%.*}
   if [[ -f "$results/$name.parquet" ]]; then
     echo "Already imported: $name"
     continue

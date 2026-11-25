@@ -76,6 +76,21 @@ docker compose run --rm kedro run --env=my_experiment --pipeline=analyze
 
 同じ `data/` を使う実行は一つずつ行ってください。`movie_list.json` は今回の選択を保持する共通ファイルです。
 
+### JSON生成とAPI向けの出力版の受け渡し
+
+分析サブモジュールには独立した`json_response` Pipelineがあります。
+採用済みYAMLの共通配置・`kedro set filter`・JSON単独生成のコマンドは
+[`fatigued-face-space/README.md`](fatigued-face-space/README.md)を参照してください。
+YAMLを採用した後は`docker compose build kedro`で反映します。
+
+`scripts/run_kedro.py`はAPI用の実行補助です。各Pipelineが成功した後だけ、
+実際に保存したデータセットと版をリクエスト固有のマニフェストへ記録します。
+JSON生成では分析時のParquet版を明示して読み、APIも今回のJSON版だけを読みます。
+マニフェスト・工程別ログは`data/02_intermediate/api_runs/`へ保存されます。
+OpenFaceの明示実行はMP4とMOVに対応します。
+
+実分析APIの起動・排他制御・動画の保管先は[`api/README.md`](api/README.md)を参照してください。
+
 既存の `openface` パイプラインは Docker コマンドを直接呼び出すため、この環境での OpenFace 実行には使いません。プロジェクトのコードや元のデータ構成は変更していません。
 
 ## 注意点

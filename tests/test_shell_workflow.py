@@ -115,6 +115,14 @@ class ShellWorkflowTests(unittest.TestCase):
         self.assertEqual(len(calls), 1)
         self.assertTrue(calls[0][calls[0].index("-f") + 1].endswith("selected.mp4"))
 
+    def test_explicit_mov_uses_its_actual_extension(self):
+        (self.movies / "quicktime.mov").touch()
+        result = self.run_script("scripts/openface.sh", "quicktime")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        args = self.log(self.extract_log)[0]
+        self.assertTrue(args[args.index("-f") + 1].endswith("quicktime.mov"))
+        self.assertTrue((self.temporary / "quicktime.csv").exists())
+
     def test_failure_or_missing_output_does_not_publish_partial_csv(self):
         for options in ({"FAIL_EXTRACTION": "1"}, {"MISSING_OUTPUT": "1"}):
             with self.subTest(options=options):
