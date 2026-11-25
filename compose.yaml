@@ -5,8 +5,8 @@ services:
     working_dir: /home/openface-build
     entrypoint: ["/bin/bash", "/scripts/openface.sh"]
     volumes:
-      - ./data:/data
-      - ./scripts:/scripts:ro
+      - ${STACK_DATA_DIR:-./data}:/data
+      - ${STACK_SCRIPTS_DIR:-./scripts}:/scripts:ro
 
   kedro:
     user: "${STACK_UID:-1000}:${STACK_GID:-1000}"
@@ -19,7 +19,7 @@ services:
     working_dir: /app
     entrypoint: ["kedro"]
     volumes:
-      - ./data:/app/data
-      - ./scripts:/scripts:ro
-      - ./fatigued-face-space/conf:/app/conf:ro
-      - ./container-logging.yml:/app/container-logging.yml:ro
+      - ${STACK_DATA_DIR:-./data}:/app/data
+      - ${STACK_SCRIPTS_DIR:-./scripts}:/scripts:ro
+      - ${STACK_CONF_DIR:-./fatigued-face-space/conf}:/app/conf:ro
+      - ${STACK_LOGGING_CONFIG:-./container-logging.yml}:/app/container-logging.yml:ro

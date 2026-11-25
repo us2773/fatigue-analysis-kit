@@ -12,6 +12,7 @@ from fastapi.responses import JSONResponse
 from starlette.requests import ClientDisconnect
 
 from .analysis import Analyzer, SampleAnalyzer
+from .compose_analysis import AnalysisExecutionError, ComposeAnalyzer
 from .models import AnalysisError, AnalysisResponse, Metadata
 from .storage import UploadError, VideoStore, media_extension
 from .video import FFprobeValidator, VideoValidator
@@ -57,15 +58,32 @@ def create_app(
     validator: VideoValidator | None = None,
 ) -> FastAPI:
     settings = settings or Settings.from_env()
-    analyzer = analyzer or SampleAnalyzer()
+    if analyzer is None:
+        mode = os.environ.get("FF_API_ANALYSIS_MODE", "sample")
+        if mode == "sample":
+            analyzer = SampleAnalyzer()
+        elif mode == "real":
+            analyzer = ComposeAnalyzer(
+                project_dir=Path(os.environ.get("FF_API_PROJECT_DIR", ".")),
+                data_dir=settings.data_dir, env=os.environ.get("FF_API_ENV", ""),
+                version=os.environ.get("FF_API_ANALYSIS_VERSION") or None,
+                parameter_set_id=os.environ.get("FF_API_PARAMETER_SET_ID") or None,
+                timeout=float(os.environ.get("FF_API_STAGE_TIMEOUT", "600")),
+                compose_project=os.environ.get("FF_API_COMPOSE_PROJECT", "fatigue-analysis-kit"),
+                host_project_dir=os.environ.get("FF_API_HOST_PROJECT_DIR"),
+                openface_user=os.environ.get("FF_API_OPENFACE_USER") or None,
+            )
+        else:
+            raise ValueError("FF_API_ANALYSIS_MODE must be sample or real")
     validator = validator or FFprobeValidator(settings.ffprobe)
     store = VideoStore(settings.data_dir, settings.max_upload_bytes)
+    allowed_pipelines = ["daily", "analyze"] if analyzer.mode == "real" else ["daily"]
     busy = asyncio.Lock()
-    app = FastAPI(title="Fatigue analysis API (sample backend)", version="0.1.0")
+    app = FastAPI(title="Fatigue analysis API", version="0.1.0")
 
     @app.get("/health")
     async def health():
-        return {"status": "ok", "analysis_mode": analyzer.mode, "pipelines": ["daily"]}
+        return {"status": "ok", "analysis_mode": analyzer.mode, "pipelines": allowed_pipelines}
 
     @app.post("/v1/analyses", response_model=AnalysisResponse)
     async def analyze(request: Request):
@@ -94,10 +112,11 @@ def create_app(
             )
 
         params = request.query_params
-        if set(params) != {"pipeline"} or params.getlist("pipeline") != ["daily"]:
+        if (set(params) != {"pipeline"} or len(params.getlist("pipeline")) != 1
+                or params.get("pipeline") not in allowed_pipelines):
             return fail(
                 "INVALID_PIPELINE",
-                "pipeline=daily のみ指定できます。パラメータの上書きはできません。",
+                "許可されたpipelineを1つ指定してください。パラメータの上書きはできません。",
                 400,
                 "request",
             )
@@ -129,6 +148,7 @@ def create_app(
             video = None
             validated = False
             archived = False
+            preserve_input = False
             try:
                 stage = "request"
                 store.ensure_empty()
@@ -140,9 +160,10 @@ def create_app(
                 stage = "video_validation"
                 await run_adapter(validator.validate, video)
                 validated = True
-                metadata.pipeline = "daily"
+                pipeline = params["pipeline"]
+                metadata.pipeline = getattr(analyzer, "result_pipeline", pipeline)
                 stage = "analysis"
-                result = await run_adapter(analyzer.analyze, video, "daily")
+                result = await run_adapter(analyzer.analyze, video, pipeline)
                 available = sum(feature.value is not None for feature in result.features)
                 if not available:
                     status = "failed"
@@ -173,11 +194,15 @@ def create_app(
                 return fail(exc.code, str(exc), exc.http_status, stage)
             except ClientDisconnect:
                 return fail("UPLOAD_INTERRUPTED", "動画の送信が中断されました。", 400, stage)
+            except AnalysisExecutionError as exc:
+                preserve_input = exc.preserve_input
+                return fail(exc.code, "分析処理を完了できませんでした。サーバログを確認してください。",
+                            504 if exc.code == "ANALYSIS_TIMEOUT" else 500, exc.stage)
             except Exception as exc:
                 # A class name helps debugging without disclosing paths or raw data.
                 return fail("INTERNAL_ERROR", "サーバ処理に失敗しました。", 500, stage, type(exc).__name__)
             finally:
-                if video is not None and validated and not archived:
+                if video is not None and validated and not archived and not preserve_input:
                     try:
                         store.archive(video, failed=True)
                     except OSError:

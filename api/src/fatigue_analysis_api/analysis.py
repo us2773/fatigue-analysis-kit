@@ -7,7 +7,7 @@ from .models import AnalysisResult, Feature
 
 
 class Analyzer(Protocol):
-    version: str
+    version: str | None
     parameter_set_id: str | None
     mode: str
 

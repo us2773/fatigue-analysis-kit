@@ -2,10 +2,10 @@ name: API tests
 
 on:
   push:
-    branches: ["codex/**"]
-    paths: ["api/**", "compose.api.yaml", ".github/workflows/api-tests.yml"]
+    branches: ["codex/**", "feat/**"]
+    paths: ["api/**", "compose*.yaml", "scripts/**", ".github/workflows/api-tests.yml"]
   pull_request:
-    paths: ["api/**", "compose.api.yaml", ".github/workflows/api-tests.yml"]
+    paths: ["api/**", "compose*.yaml", "scripts/**", ".github/workflows/api-tests.yml"]
 
 permissions:
   contents: read
@@ -24,3 +24,4 @@ jobs:
       - run: python -m pip install './api[test]'
       - run: python -m pytest api/tests -q
       - run: docker compose -f compose.api.yaml config --quiet
+      - run: FF_API_ENV=ci FF_API_HOST_PROJECT_DIR="$PWD" docker compose -f compose.yaml -f compose.api.yaml -f compose.real.yaml config --quiet

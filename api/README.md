@@ -1,8 +1,8 @@
 # 動画受信・分析API
 
-最初の段階として、動画を受信・保存し、動画ストリームを確認してからサンプルJSONを返します。
-**現在は実分析を行いません。返す2.18は固定のサンプル値です。**
-既存のOpenFace/Kedro用Docker構成と、分析サブモジュールは変更していません。
+既定の`sample`モードでは、動画を受信・保存し、動画ストリームを確認してから
+固定のサンプルJSONを返します（2.18はサンプル値）。
+`real`モードを指定すると、Compose経由で実際のffspaceを順次実行します。
 
 ## 起動
 
@@ -128,6 +128,61 @@ ffprobeによる確認は、動画ストリームと幅・高さが読み取れ�
 
 ## 実分析への接続
 
+### PowerShellなど、Dockerホスト上でAPIを起動する
+
+`fatigue-analysis-kit`直下で、Kedroイメージを最新コードからビルドしてください。
+下記の環境名は採用した設定に合わせます。公開先・ポートは既存環境に合わせてください。
+APIのPython環境には`pip install -e './api'`でこのAPIを入れておきます。
+
+```powershell
+docker compose --project-name fatigue-analysis-kit build kedro
+$env:FF_API_ANALYSIS_MODE = "real"
+$env:FF_API_PROJECT_DIR = (Get-Location).Path
+$env:FF_API_DATA_DIR = Join-Path (Get-Location).Path "data"
+$env:FF_API_ENV = "ddi_2510_261029_v2"
+python -m uvicorn fatigue_analysis_api.app:app --host 0.0.0.0 --port 8000 --workers 1 --no-access-log
+```
+
+モデルがuid=1000から読めず、確認済みの一時対処を使う場合だけ、サーバ側で
+`$env:FF_API_OPENFACE_USER = "0:0"`も指定します。これはモデル権限の恒久対応ではありません。
+動画の検査に使う`ffprobe`と、`docker compose`がPATH上に必要です。
+
+### Docker上で実分析APIを起動する
+
+APIコンテナにはDocker CLIとComposeプラグインを含めています。
+`.env`またはホスト側の環境変数に、採用環境と**Dockerホスト上の絶対パス**を設定します。
+Windowsでは`FF_API_HOST_PROJECT_DIR=C:/Users/.../fatigue-analysis-kit`のようにします。
+秘密情報・個人用パスを含む`.env`はコミットしません。
+
+```text
+FF_API_ENV=ddi_2510_261029_v2
+FF_API_HOST_PROJECT_DIR=C:/path/to/fatigue-analysis-kit
+```
+
+```powershell
+docker compose --project-name fatigue-analysis-kit build kedro
+docker compose --project-name fatigue-analysis-kit -f compose.yaml -f compose.api.yaml -f compose.real.yaml up --build -d api
+```
+
+LinuxではDockerソケットのグループIDを`FF_API_DOCKER_GID`へ設定してください。
+Docker DesktopのLinuxコンテナでは既定の0を使う構成です。
+APIとKedroは同じ`STACK_UID`・`STACK_GID`を使用します。
+この構成のAPIはホストのDockerソケットにアクセスできるため、既存の信頼できる
+利用範囲で運用してください。ffspaceをAPIと並行して手動起動しないでください。
+既に別のAPIが8000番で起動している場合は、既存サービスを適切に切り替えてから起動します。
+
+### 実行内容と結果の識別
+
+- `select_movie` → 選択動画名の照合 → OpenFace → `analyze` → `json_response`の順です。
+- 外部の`pipeline=daily`は既存クライアント用の別名として維持し、realでは`pipeline=analyze`も受け付けます。`metadata.pipeline`は実行した`analyze`です。
+- `analysis_id`はAPIが発行したUUIDを使い、`json_response`だけへ期待する動画名と共に渡します。分析パイプラインの先頭からIDを渡す変更はありません。
+- Kedroの実行補助が成功後に出力マニフェストを保存します。APIは今回の分析版をJSON生成へ渡し、今回のJSON版だけを読みます。ID・メタデータも照合し、過去の最新出力を代用しません。
+- 現行のOpenFaceスクリプトとの整合性のため、環境の入力・一時・AU結果ディレクトリは共通の標準パスを使います。AUモデルは採用環境の`openface.au_model`を使います。
+- 工程別ログと出力マニフェストは`data/02_intermediate/api_runs/`にあります。実写・研究データは今回のテストには使っていません。
+- `FF_API_STAGE_TIMEOUT`は1工程あたりの上限秒数（既定600）です。超過時はそのリクエスト固有名のコンテナを停止・除去します。停止を確認できなければ入力を残し、次の受付を拒否します。`ANALYSIS_STOP_UNCONFIRMED`の際は残存コンテナを確認してから復旧してください。
+- `FF_API_ANALYSIS_VERSION`・`FF_API_PARAMETER_SET_ID`はサーバ管理の版・設定IDです。未指定時はnullを返し、仮の版を実際の構成と偽って付けません。
+- Dockerで使う採用済みYAMLを変更したら`docker compose build kedro`が必要です。APIコンテナ内のソースは読み取り専用なので、`kedro set filter`はソースチェックアウトの開発環境で実行します。
+
 `app.py`が通信、`storage.py`が受信ファイルの保存、`video.py`が動画確認、`analysis.py`が分析アダプター、
 `models.py`がレスポンスの型を担当します。
 `create_app(analyzer=...)`に`Analyzer`インターフェースを満たす実装を渡すことで、
@@ -135,7 +190,8 @@ ffprobeによる確認は、動画ストリームと幅・高さが読み取れ�
 
 アダプターが返す特徴量の一部だけ失敗した場合は`partial`として、数値と特徴量別のエラーを保持します。
 有効な値が一つもない場合も、特徴量別の失敗情報は残して`failed`を返します。
-実分析の呼び出し方法・版と固定設定IDの管理は、分析モジュール側との接続時に実装します。
+`compose_analysis.py`が実分析の工程制御を担います。プロセス内ロック・動画保管は
+HTTP側に残し、将来ワーカーを導入するときはこの分析アダプターを再利用できます。
 
 ## テスト
 
