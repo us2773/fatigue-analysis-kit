@@ -43,7 +43,7 @@ def test_upload_saves_exact_bytes_and_returns_contract(client, tmp_path, content
     assert body["metadata"] == {"pipeline": "daily", "analysis_version": "sample-v1", "parameter_set_id": None}
     assert body["result"]["features"][0] == {"id": "AU02_trend_mean", "label": "AU02 トレンド平均", "value": 2.18, "describe": None, "error": None}
     assert body["result"]["summary"] == {"message": None, "advise": None}
-    path = tmp_path / "01_raw" / "movie" / (body["analysis_id"] + extension)
+    path = tmp_path / "01_raw" / "processed_movie" / (body["analysis_id"] + extension)
     assert path.read_bytes() == b"synthetic-video"
     assert "filename" not in response.text and str(tmp_path) not in response.text
 
@@ -51,7 +51,7 @@ def test_upload_saves_exact_bytes_and_returns_contract(client, tmp_path, content
 def test_repeated_uploads_have_distinct_names(client, tmp_path):
     first, second = send(client).json(), send(client).json()
     assert first["analysis_id"] != second["analysis_id"]
-    assert len(list((tmp_path / "01_raw/movie").glob("*.mp4"))) == 2
+    assert len(list((tmp_path / "01_raw/processed_movie").glob("*.mp4"))) == 2
 
 
 @pytest.mark.parametrize("pipeline", ["other", "daily&pipeline=other", "daily&parameters=changed"])

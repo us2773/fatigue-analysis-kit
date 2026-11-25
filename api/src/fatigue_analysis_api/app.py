@@ -128,7 +128,11 @@ def create_app(
             stage = "upload"
             video = None
             validated = False
+            archived = False
             try:
+                stage = "request"
+                store.ensure_empty()
+                stage = "upload"
                 with store.begin(analysis_id, extension) as pending:
                     async for chunk in request.stream():
                         pending.write(chunk)
@@ -160,6 +164,9 @@ def create_app(
                     metadata=metadata,
                     error=error,
                 )
+                stage = "archive"
+                store.archive(video, failed=status == "failed")
+                archived = True
                 logger.info("analysis_id=%s status=%s mode=%s", analysis_id, status, analyzer.mode)
                 return JSONResponse(response.model_dump(mode="json"), headers=headers)
             except UploadError as exc:
@@ -170,7 +177,14 @@ def create_app(
                 # A class name helps debugging without disclosing paths or raw data.
                 return fail("INTERNAL_ERROR", "サーバ処理に失敗しました。", 500, stage, type(exc).__name__)
             finally:
-                if video is not None and not validated:
+                if video is not None and validated and not archived:
+                    try:
+                        store.archive(video, failed=True)
+                    except OSError:
+                        # Keep a leftover input rather than deleting it. The next
+                        # request will be rejected until an operator resolves it.
+                        logger.error("analysis_id=%s code=ARCHIVE_FAILED", analysis_id)
+                elif video is not None and not validated:
                     try:
                         video.unlink(missing_ok=True)
                     except OSError:
