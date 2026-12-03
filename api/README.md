@@ -173,7 +173,7 @@ docker compose --project-name fatigue-analysis-kit build kedro
 $env:FF_API_ANALYSIS_MODE = "real"
 $env:FF_API_PROJECT_DIR = (Get-Location).Path
 $env:FF_API_DATA_DIR = Join-Path (Get-Location).Path "data"
-$env:FF_API_ENV = "ddi_2510_261029_v2"
+$env:FF_API_ENV = "<分析設定フォルダ名>"
 python -m uvicorn fatigue_analysis_api.app:app --host 0.0.0.0 --port 8000 --workers 1 --no-access-log
 ```
 
@@ -189,7 +189,7 @@ Windowsでは`FF_API_HOST_PROJECT_DIR=C:/Users/.../fatigue-analysis-kit`のよ�
 秘密情報・個人用パスを含む`.env`はコミットしません。
 
 ```text
-FF_API_ENV=ddi_2510_261029_v2
+FF_API_ENV=<分析設定フォルダ名>
 FF_API_HOST_PROJECT_DIR=C:/path/to/fatigue-analysis-kit
 ```
 
