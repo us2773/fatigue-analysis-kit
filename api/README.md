@@ -165,42 +165,47 @@ v2の分析応答は `schema_version: "2.0"` で、保存された測定の `mea
 ### PowerShellなど、Dockerホスト上でAPIを起動する
 
 `fatigue-analysis-kit`直下で、Kedroイメージを最新コードからビルドしてください。
-下記の環境名は採用した設定に合わせます。公開先・ポートは既存環境に合わせてください。
-APIのPython環境には`pip install -e './api'`でこのAPIを入れておきます。
+APIのPython環境には `pip install -e './api' python-dotenv` でこのAPIと環境ファイルの読み込み機能を入れておきます。
+ホストでPythonを直接起動するときは、Git管理外の `.env` に次の設定を置きます。
+
+```dotenv
+FF_API_ANALYSIS_MODE=real
+FF_API_PROJECT_DIR=C:/path/to/fatigue-analysis-kit
+FF_API_DATA_DIR=C:/path/to/fatigue-analysis-kit/data
+FF_API_ENV=<分析設定フォルダ名>
+```
 
 ```powershell
 docker compose --project-name fatigue-analysis-kit build kedro
-$env:FF_API_ANALYSIS_MODE = "real"
-$env:FF_API_PROJECT_DIR = (Get-Location).Path
-$env:FF_API_DATA_DIR = Join-Path (Get-Location).Path "data"
-$env:FF_API_ENV = "<分析設定フォルダ名>"
-python -m uvicorn fatigue_analysis_api.app:app --host 0.0.0.0 --port 8000 --workers 1 --no-access-log
+python -m uvicorn fatigue_analysis_api.app:app --env-file .env --host 127.0.0.1 --port 8000 --workers 1 --no-access-log
 ```
 
+別PCへ公開する場合は `--host` にサーバーの公開アドレスを指定します。
 モデルがuid=1000から読めず、確認済みの一時対処を使う場合だけ、サーバ側で
-`$env:FF_API_OPENFACE_USER = "0:0"`も指定します。これはモデル権限の恒久対応ではありません。
+`.env` に `FF_API_OPENFACE_USER=0:0` を記入します。これはモデル権限の恒久対応ではありません。
 動画の検査に使う`ffprobe`と、`docker compose`がPATH上に必要です。
 
 ### Docker上で実分析APIを起動する
 
 APIコンテナにはDocker CLIとComposeプラグインを含めています。
-`.env`またはホスト側の環境変数に、採用環境と**Dockerホスト上の絶対パス**を設定します。
-Windowsでは`FF_API_HOST_PROJECT_DIR=C:/Users/.../fatigue-analysis-kit`のようにします。
-秘密情報・個人用パスを含む`.env`はコミットしません。
+`compose.yaml` と同じ場所にGit管理外の `.env` を置きます。初回は `.env.example` をコピーして編集できます。
+`FF_API_ENV` は採用した分析設定フォルダ、`FF_API_HOST_PROJECT_DIR` は **そのチェックアウトのDockerホスト上の絶対パス**、
+`FF_API_HOST` は公開アドレスです。UbuntuやWSLでは `STACK_UID`、`STACK_GID`、`FF_API_DOCKER_GID` もホストの値に合わせます。
 
-```text
-FF_API_ENV=<分析設定フォルダ名>
-FF_API_HOST_PROJECT_DIR=C:/path/to/fatigue-analysis-kit
-```
+Windowsでは次を実行します。
 
 ```powershell
-docker compose --project-name fatigue-analysis-kit build kedro
-docker compose --project-name fatigue-analysis-kit -f compose.yaml -f compose.api.yaml -f compose.real.yaml up --build -d api
+.\scripts\start-real-api.ps1
 ```
 
-LinuxではDockerソケットのグループIDを`FF_API_DOCKER_GID`へ設定してください。
-Docker DesktopのLinuxコンテナでは既定の0を使う構成です。
-APIとKedroは同じ`STACK_UID`・`STACK_GID`を使用します。
+Ubuntuでは次を実行します。
+
+```bash
+bash scripts/start-real-api.sh
+```
+
+次回起動時のAPI設定を表示するときは `-Config` または `--config`、取得とビルドを省き既存イメージで起動するときは `-NoBuild` または `--no-build` を指定します。
+スクリプトはComposeへ `.env` を指定し、呼び出し元の `FF_API_*` と `STACK_*` を起動設定に引き継ぎません。
 この構成のAPIはホストのDockerソケットにアクセスできるため、既存の信頼できる
 利用範囲で運用してください。ffspaceをAPIと並行して手動起動しないでください。
 既に別のAPIが8000番で起動している場合は、既存サービスを適切に切り替えてから起動します。
