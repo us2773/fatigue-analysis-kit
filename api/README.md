@@ -108,11 +108,45 @@ Tkinterアプリは、正常時・失敗時ともレスポンス本文をその�
 ffprobeによる確認は、動画ストリームと幅・高さが読み取れるかの検査です。
 顔の有無、画質、全フレームのデコード可否はこの段階では判定しません。
 
+## v2の測定登録と履歴
+
+起動と同じデータディレクトリ・分析モードで利用者を登録します。以下は開発用の例です。
+
+```bash
+python -m fatigue_analysis_api.measurements --data-dir data --mode sample u01 '利用者A'
+```
+
+Dockerで起動した場合は、同じCompose設定の `exec api` で上記モジュールを実行します。`--data-dir` と `--mode` を省くと、APIと同じ環境変数を参照します。
+
+| API | 入出力 |
+| --- | --- |
+| `GET /v2/users` | `users` に利用者の `user_id` と `name` を返す。 |
+| `POST /v2/analyses` | クエリに `pipeline`、`user_id`、時差付きの `captured_at` を指定し、本文に動画のバイナリを送る。 |
+| `GET /v2/users/{user_id}/measurements` | `measurements` に撮影日時が新しい順の測定を返す。`baseline_measurement_id` は現在の基準測定IDで、未設定時は `null`。 |
+| `PUT /v2/users/{user_id}/baseline` | JSONの `measurement_id` に本人の測定IDを指定する。 |
+
+```bash
+curl --fail-with-body \
+  -X POST 'http://127.0.0.1:8000/v2/analyses?pipeline=daily&user_id=u01&captured_at=2026-12-03T00:15:00Z' \
+  -H 'Content-Type: video/mp4' \
+  --data-binary '@sample.mp4'
+```
+
+v2の分析応答は `schema_version: "2.0"` で、保存された測定の `measurement_id`、`user_id`、UTCの `captured_at` を `measurement` に返します。測定IDは分析IDと同じ値です。`partial`、`failed`、DBの保存エラーでは `measurement` は `null` になります。
+
+分析に成功した測定を、SQLAlchemyを通じてSQLiteに保存します。既定のデータディレクトリでは、実分析のDBは `data/10_measurements/measurements.sqlite3`、サンプルのDBは `data/10_measurements/sample.sqlite3` です。測定結果の初期スキーマは、採用済みの特徴量ごとに数値カラムを持ちます。
+
+### 比較モジュールへ渡す測定データ
+
+サーバ内部では `MeasurementStore.get_measurement(user_id, measurement_id)` で1件を読み出せます。返す `MeasurementSnapshot` は `measurement_id`、`user_id`、UTCの `captured_at`、特徴量IDから値を引ける `features`、分析条件の `metadata` を持ちます。参照できる測定が見つからなければ `None` を返します。
+
+[比較モジュールの入力例](examples/comparison-input.json) は、合成した比較元 `reference` と比較先 `target` の2件です。それぞれを辞書として読み込めば、DBやAPIを起動せずに比較関数を検証できます。
+
 ## 設定とデータの扱い
 
 | サーバ環境変数 | 既定値 | 用途 |
 | --- | --- | --- |
-| `FF_API_DATA_DIR` | 作業ディレクトリの`data`（Docker内は`/data`） | 動画の保存先 |
+| `FF_API_DATA_DIR` | 作業ディレクトリの`data`（Docker内は`/data`） | 動画と測定結果DBの保存先 |
 | `FF_API_MAX_UPLOAD_BYTES` | `268435456`（256 MiB） | 動画本体の上限。Content-Lengthなしでも適用 |
 | `FF_API_FFPROBE` | `ffprobe` | ffprobe実行ファイルのパス。Docker版では変更不要 |
 | `FF_API_HOST` | `127.0.0.1` | Composeでの公開先アドレス |
@@ -120,7 +154,7 @@ ffprobeによる確認は、動画ストリームと幅・高さが読み取れ�
 - 保存が途中で失敗したデータや、動画確認に失敗したファイルは削除します。
 - 分析と応答生成が成功した動画は`data/01_raw/processed_movie/`へ、動画確認後の分析失敗は`data/01_raw/failed_movie/`へ移します。元動画を保管し、移動先の同名ファイルは上書きしません。
 - ロックを取得してから未処理ディレクトリを確認します。動画または受信途中の`.part`が残る場合は、本文を保存せずHTTP 409 / `PENDING_VIDEO_EXISTS`を返します。残存ファイルを自動削除しません。
-- ロックは受信・検証・分析・応答生成・移動まで保持します。クライアントが切断しても分析スレッドが終了するまで解放しません。移動に失敗した場合は入力を残すため、管理者が原因を確認するまで新規受付は止まります。
+- ロックは受信・検証・分析・応答生成・動画の移動まで保持します。v2で測定を保存する場合はDBへの登録まで保持します。クライアントが切断しても分析スレッドが終了するまで解放しません。移動に失敗した場合は入力を残すため、管理者が原因を確認するまで新規受付は止まります。
 - ロックは単一APIプロセス内で有効です。複数APIプロセスや、同じdataへ手動実行するffspaceとの排他は対象外です。将来のワーカー・処理待ち管理は今回実装しません。
 - `data/`、撮影動画、仮想環境、個人用`.env`、ログはGitとDockerのビルド対象から除外します。
 - アプリのログは発行ID・ステータス・エラーコードを中心とし、動画本体・元のファイル名・個人識別情報を出しません。
