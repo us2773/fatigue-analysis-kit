@@ -2,7 +2,7 @@
 
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, FiniteFloat
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, FiniteFloat
 
 
 class Contract(BaseModel):
@@ -47,3 +47,42 @@ class AnalysisResponse(Contract):
     result: AnalysisResult | None = None
     error: AnalysisError | None = None
     metadata: Metadata = Field(default_factory=Metadata)
+
+
+class UserIdentity(Contract):
+    user_id: str
+    name: str
+
+
+class UserDirectory(Contract):
+    users: list[UserIdentity]
+
+
+class MeasurementSummary(Contract):
+    measurement_id: str
+    captured_at: AwareDatetime
+
+
+class MeasurementReference(MeasurementSummary):
+    user_id: str
+
+
+class MeasurementSnapshot(MeasurementReference):
+    """A stored measurement ready to pass to a comparison module."""
+
+    features: dict[str, FiniteFloat | None]
+    metadata: Metadata
+
+
+class AnalysisResponseV2(AnalysisResponse):
+    schema_version: Literal["2.0"] = "2.0"
+    measurement: MeasurementReference | None = None
+
+
+class MeasurementHistory(Contract):
+    measurements: list[MeasurementSummary]
+    baseline_measurement_id: str | None
+
+
+class BaselineSelection(Contract):
+    measurement_id: str = Field(min_length=1)
