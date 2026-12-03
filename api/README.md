@@ -226,7 +226,7 @@ HTTP 500 / `ANALYSIS_FAILED` で `error.stage=au_extraction` の場合は、`dat
 - `analysis_id`はAPIが発行したUUIDを使い、`json_response`だけへ期待する動画名と共に渡します。分析パイプラインの先頭からIDを渡す変更はありません。
 - Kedroの実行補助が成功後に出力マニフェストを保存します。APIは今回の分析版をJSON生成へ渡し、今回のJSON版だけを読みます。ID・メタデータも照合し、過去の最新出力を代用しません。
 - 現行のOpenFaceスクリプトとの整合性のため、環境の入力・一時・AU結果ディレクトリは共通の標準パスを使います。AUモデルは採用環境の`openface.au_model`を使います。
-- 工程別ログと出力マニフェストは`data/02_intermediate/api_runs/`にあります。実写・研究データは今回のテストには使っていません。
+- 工程別ログと出力マニフェストは`data/02_intermediate/api_runs/`にあります。
 - `FF_API_STAGE_TIMEOUT`は1工程あたりの上限秒数（既定600）です。超過時はそのリクエスト固有名のコンテナを停止・除去します。停止を確認できなければ入力を残し、次の受付を拒否します。`ANALYSIS_STOP_UNCONFIRMED`の際は残存コンテナを確認してから復旧してください。
 - `FF_API_ANALYSIS_VERSION`・`FF_API_PARAMETER_SET_ID`はサーバ管理の版・設定IDです。未指定時はnullを返し、仮の版を実際の構成と偽って付けません。
 - Dockerで使う採用済みYAMLを変更したら`docker compose build kedro`が必要です。APIコンテナ内のソースは読み取り専用なので、`kedro set filter`はソースチェックアウトの開発環境で実行します。
