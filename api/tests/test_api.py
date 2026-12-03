@@ -11,6 +11,7 @@ from pydantic import ValidationError
 
 from fatigue_analysis_api.analysis import SampleAnalyzer
 from fatigue_analysis_api.app import Settings, create_app
+from fatigue_analysis_api.measurements import MeasurementStore
 from fatigue_analysis_api.models import AnalysisError, AnalysisResult, Feature
 from fatigue_analysis_api.storage import UploadError
 
@@ -46,6 +47,7 @@ def test_upload_saves_exact_bytes_and_returns_contract(client, tmp_path, content
     path = tmp_path / "01_raw" / "processed_movie" / (body["analysis_id"] + extension)
     assert path.read_bytes() == b"synthetic-video"
     assert "filename" not in response.text and str(tmp_path) not in response.text
+    assert not (tmp_path / "10_measurements").exists()
 
 
 def test_repeated_uploads_have_distinct_names(client, tmp_path):
@@ -171,3 +173,95 @@ def test_real_video_probe_and_invalid_bytes(tmp_path):
 
 def test_health_identifies_sample_backend(client):
     assert client.get("/health").json() == {"status": "ok", "analysis_mode": "sample", "pipelines": ["daily"]}
+
+
+def send_v2(client, user_id="a", captured_at="2026-12-03T09:00:00+09:00"):
+    return client.post(
+        "/v2/analyses",
+        params={"pipeline": "daily", "user_id": user_id, "captured_at": captured_at},
+        content=b"synthetic-video",
+        headers={"Content-Type": "video/mp4"},
+    )
+
+
+def test_v2_saves_measurements_in_capture_order_and_scopes_the_baseline(tmp_path):
+    settings = Settings(tmp_path)
+    store = MeasurementStore(tmp_path, "sample")
+    store.register_user("a", "利用者A")
+    store.register_user("b", "利用者B")
+    with TestClient(create_app(settings, validator=AcceptVideo())) as client:
+        assert client.get("/v2/users").json()["users"] == [
+            {"user_id": "a", "name": "利用者A"}, {"user_id": "b", "name": "利用者B"},
+        ]
+        assert client.get("/v2/users/a/measurements").json() == {
+            "measurements": [], "baseline_measurement_id": None,
+        }
+        assert "measurement" not in send(client).json()
+
+        latest = send_v2(client).json()
+        assert latest["schema_version"] == "2.0"
+        assert latest["status"] == "succeeded"
+        assert latest["measurement"] == {
+            "measurement_id": latest["analysis_id"],
+            "user_id": "a",
+            "captured_at": "2026-12-03T00:00:00Z",
+        }
+        earlier = send_v2(client, captured_at="2026-12-02T23:59:59.900Z").json()
+        other = send_v2(client, user_id="b").json()
+        assert client.put(
+            "/v2/users/a/baseline", json={"measurement_id": other["analysis_id"]}
+        ).status_code == 404
+        for result in (earlier, latest):
+            selection = {"measurement_id": result["analysis_id"]}
+            assert client.put("/v2/users/a/baseline", json=selection).json() == selection
+
+    with TestClient(create_app(settings, validator=AcceptVideo())) as client:
+        history = client.get("/v2/users/a/measurements").json()
+        assert [row["measurement_id"] for row in history["measurements"]] == [
+            latest["analysis_id"], earlier["analysis_id"],
+        ]
+        assert history["baseline_measurement_id"] == latest["analysis_id"]
+        assert client.get("/v2/users/b/measurements").json() == {
+            "measurements": [{"measurement_id": other["analysis_id"], "captured_at": "2026-12-03T00:00:00Z"}],
+            "baseline_measurement_id": None,
+        }
+
+    reopened_store = MeasurementStore(tmp_path, "sample")
+    snapshot = reopened_store.get_measurement("a", latest["analysis_id"])
+    assert snapshot is not None
+    assert snapshot.model_dump(mode="json", include={"measurement_id", "user_id", "captured_at"}) == latest["measurement"]
+    assert snapshot.features["AU02_trend_mean"] == latest["result"]["features"][0]["value"]
+    assert snapshot.features["AU04_trend_mean"] is None
+    assert snapshot.metadata.model_dump(mode="json") == latest["metadata"]
+    assert reopened_store.get_measurement("a", other["analysis_id"]) is None
+
+
+@pytest.mark.parametrize("status", ["partial", "failed"])
+def test_v2_only_registers_successful_analysis(tmp_path, status):
+    class IncompleteAnalyzer(SampleAnalyzer):
+        def analyze(self, video, pipeline):
+            result = super().analyze(video, pipeline)
+            result.features.append(Feature(id="AU04_trend_mean", label="AU04", value=None))
+            if status == "failed":
+                result.features[0].value = None
+            return result
+
+    MeasurementStore(tmp_path, "sample").register_user("a", "利用者A")
+    app = create_app(Settings(tmp_path), analyzer=IncompleteAnalyzer(), validator=AcceptVideo())
+    with TestClient(app) as client:
+        response = send_v2(client)
+        assert response.json()["status"] == status
+        assert response.json()["measurement"] is None
+        assert client.get("/v2/users/a/measurements").json()["measurements"] == []
+
+
+def test_v2_rejects_naive_capture_times_and_unknown_users_before_upload(tmp_path):
+    MeasurementStore(tmp_path, "sample").register_user("a", "利用者A")
+    with TestClient(create_app(Settings(tmp_path), validator=AcceptVideo())) as client:
+        no_offset = send_v2(client, captured_at="2026-12-03T09:00:00")
+        unknown_user = send_v2(client, user_id="unknown")
+    assert no_offset.status_code == 400
+    assert no_offset.json()["error"]["code"] == "INVALID_CAPTURED_AT"
+    assert unknown_user.status_code == 404
+    assert unknown_user.json()["error"]["code"] == "USER_NOT_FOUND"
+    assert not list(tmp_path.rglob("*.mp4"))

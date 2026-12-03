@@ -4,16 +4,28 @@ import asyncio
 import logging
 import os
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
-from fastapi import FastAPI, Request
+from fastapi import APIRouter, FastAPI, Request, Response
 from fastapi.responses import JSONResponse
+from sqlalchemy.exc import SQLAlchemyError
 from starlette.requests import ClientDisconnect
 
 from .analysis import Analyzer, SampleAnalyzer
 from .compose_analysis import AnalysisExecutionError, ComposeAnalyzer
-from .models import AnalysisError, AnalysisResponse, Metadata
+from .measurements import MeasurementDatabaseError, MeasurementStore
+from .models import (
+    AnalysisError,
+    AnalysisResponse,
+    AnalysisResponseV2,
+    BaselineSelection,
+    MeasurementHistory,
+    MeasurementReference,
+    Metadata,
+    UserDirectory,
+)
 from .storage import UploadError, VideoStore, media_extension
 from .video import FFprobeValidator, VideoValidator
 
@@ -77,17 +89,55 @@ def create_app(
             raise ValueError("FF_API_ANALYSIS_MODE must be sample or real")
     validator = validator or FFprobeValidator(settings.ffprobe)
     store = VideoStore(settings.data_dir, settings.max_upload_bytes)
+    measurements = MeasurementStore(settings.data_dir, analyzer.mode)
     allowed_pipelines = ["daily", "analyze"] if analyzer.mode == "real" else ["daily"]
     busy = asyncio.Lock()
     app = FastAPI(title="Fatigue analysis API", version="0.1.0")
+    v2_router = APIRouter(prefix="/v2")
 
     @app.get("/health")
     async def health():
         return {"status": "ok", "analysis_mode": analyzer.mode, "pipelines": allowed_pipelines}
 
-    @app.post("/v1/analyses", response_model=AnalysisResponse)
-    async def analyze(request: Request):
+    def resource_error(code, message, http_status, stage="request"):
+        error = AnalysisError(code=code, message=message, stage=stage)
+        return JSONResponse(
+            {"error": error.model_dump(mode="json")},
+            status_code=http_status,
+            headers={"Cache-Control": "no-store"},
+        )
+
+    @app.exception_handler(MeasurementDatabaseError)
+    @app.exception_handler(SQLAlchemyError)
+    async def measurement_database_error(_request: Request, error: Exception):
+        logger.error("measurement_database_error=%s", type(error).__name__)
+        return resource_error(
+            "MEASUREMENT_DB_UNAVAILABLE", "測定結果DBに接続できませんでした。", 500, "measurement_storage"
+        )
+
+    @v2_router.get("/users", response_model=UserDirectory)
+    def list_users(response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        return UserDirectory(users=measurements.list_users())
+
+    @v2_router.get("/users/{user_id}/measurements", response_model=MeasurementHistory)
+    def measurement_history(user_id: str, response: Response):
+        history = measurements.history(user_id)
+        if history is None:
+            return resource_error("USER_NOT_FOUND", "指定された利用者が見つかりません。", 404)
+        response.headers["Cache-Control"] = "no-store"
+        return history
+
+    @v2_router.put("/users/{user_id}/baseline", response_model=BaselineSelection)
+    def set_baseline(user_id: str, baseline: BaselineSelection, response: Response):
+        if not measurements.set_baseline(user_id, baseline.measurement_id):
+            return resource_error("MEASUREMENT_NOT_FOUND", "指定された利用者の測定が見つかりません。", 404)
+        response.headers["Cache-Control"] = "no-store"
+        return baseline
+
+    async def analyze(request: Request, *, v2: bool):
         analysis_id = uuid4().hex
+        response_type = AnalysisResponseV2 if v2 else AnalysisResponse
         metadata = Metadata(
             analysis_version=analyzer.version,
             parameter_set_id=analyzer.parameter_set_id,
@@ -97,7 +147,7 @@ def create_app(
         def fail(code, message, http_status, stage, detail=None):
             # Log server-generated IDs/codes only, never filenames, bodies or exception text.
             logger.warning("analysis_id=%s code=%s stage=%s", analysis_id, code, stage)
-            response = AnalysisResponse(
+            response = response_type(
                 analysis_id=analysis_id,
                 status="failed",
                 metadata=metadata,
@@ -112,13 +162,47 @@ def create_app(
             )
 
         params = request.query_params
-        if (set(params) != {"pipeline"} or len(params.getlist("pipeline")) != 1
+        if ((not v2 and set(params) != {"pipeline"}) or len(params.getlist("pipeline")) != 1
                 or params.get("pipeline") not in allowed_pipelines):
             return fail(
                 "INVALID_PIPELINE",
                 "許可されたpipelineを1つ指定してください。パラメータの上書きはできません。",
                 400,
                 "request",
+            )
+        measurement = None
+        if v2:
+            if (
+                set(params) != {"pipeline", "user_id", "captured_at"}
+                or len(params.getlist("user_id")) != 1
+                or len(params.getlist("captured_at")) != 1
+                or not params["user_id"].strip()
+            ):
+                return fail(
+                    "INVALID_ANALYSIS_REQUEST",
+                    "pipeline、user_id、captured_atをそれぞれ1つ指定してください。",
+                    400, "request",
+                )
+            try:
+                captured_at = datetime.fromisoformat(params["captured_at"])
+                if captured_at.utcoffset() is None:
+                    raise ValueError("Missing time offset")
+                captured_at = captured_at.astimezone(UTC)
+            except (ValueError, OverflowError):
+                return fail(
+                    "INVALID_CAPTURED_AT", "captured_atに時差付きの撮影日時を指定してください。", 400, "request"
+                )
+            try:
+                registered = await run_adapter(measurements.has_user, params["user_id"])
+            except (MeasurementDatabaseError, SQLAlchemyError) as exc:
+                return fail(
+                    "MEASUREMENT_DB_UNAVAILABLE", "測定結果DBに接続できませんでした。",
+                    500, "measurement_storage", type(exc).__name__,
+                )
+            if not registered:
+                return fail("USER_NOT_FOUND", "指定された利用者が見つかりません。", 404, "request")
+            measurement = MeasurementReference(
+                measurement_id=analysis_id, user_id=params["user_id"], captured_at=captured_at
             )
         try:
             extension = media_extension(request.headers.get("content-type", ""))
@@ -178,7 +262,7 @@ def create_app(
                         message="算出できた特徴量がありません。",
                         stage="analysis",
                     )
-                response = AnalysisResponse(
+                response = response_type(
                     analysis_id=analysis_id,
                     status=status,
                     result=result,
@@ -188,6 +272,16 @@ def create_app(
                 stage = "archive"
                 store.archive(video, failed=status == "failed")
                 archived = True
+                if measurement is not None and status == "succeeded":
+                    stage = "measurement_storage"
+                    try:
+                        await run_adapter(measurements.save_measurement, measurement, result, metadata)
+                    except (MeasurementDatabaseError, SQLAlchemyError, ValueError) as exc:
+                        return fail(
+                            "MEASUREMENT_SAVE_FAILED", "測定結果を保存できませんでした。",
+                            500, stage, type(exc).__name__,
+                        )
+                    response.measurement = measurement
                 logger.info("analysis_id=%s status=%s mode=%s", analysis_id, status, analyzer.mode)
                 return JSONResponse(response.model_dump(mode="json"), headers=headers)
             except UploadError as exc:
@@ -215,6 +309,15 @@ def create_app(
                     except OSError:
                         logger.error("analysis_id=%s code=UPLOAD_CLEANUP_FAILED", analysis_id)
 
+    @app.post("/v1/analyses", response_model=AnalysisResponse)
+    async def analyze_v1(request: Request):
+        return await analyze(request, v2=False)
+
+    @v2_router.post("/analyses", response_model=AnalysisResponseV2)
+    async def analyze_v2(request: Request):
+        return await analyze(request, v2=True)
+
+    app.include_router(v2_router)
     return app
 
 
