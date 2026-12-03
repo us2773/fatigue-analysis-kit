@@ -1,6 +1,6 @@
 # fatigue-analysis-kit
 
-動画受信・サンプルJSON応答APIの起動方法とHTTP仕様は [api/README.md](api/README.md) を参照してください。
+実分析・サンプルAPIの起動方法とHTTP仕様は、[API README](api/README.md) を参照してください。Tkinter v2と組み合わせる場合は、利用者登録を含む `feat/user-registration` を使います。初回準備、起動設定の反映、障害の調査手順は [開発・運用コマンド集](https://github.com/us2773/fatigue-analysis-kit/wiki/%E9%96%8B%E7%99%BA%E3%83%BB%E9%81%8B%E7%94%A8%E3%82%B3%E3%83%9E%E3%83%B3%E3%83%89%E9%9B%86) を参照してください。
 
 OpenFace + Kedro を使う疲労分析の実行環境です。
 

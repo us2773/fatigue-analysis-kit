@@ -135,6 +135,8 @@ curl --fail-with-body \
 
 v2の分析応答は `schema_version: "2.0"` で、保存された測定の `measurement_id`、`user_id`、UTCの `captured_at` を `measurement` に返します。測定IDは分析IDと同じ値です。`partial`、`failed`、DBの保存エラーでは `measurement` は `null` になります。
 
+`captured_at` の欠落は HTTP 400 / `INVALID_ANALYSIS_REQUEST`、形式不正や時差の欠落は HTTP 400 / `INVALID_CAPTURED_AT` です。どちらも `error.stage=request` で、動画の分析を開始する前に返します。
+
 利用者登録で同じ表示名がすでにある場合は HTTP 409 / `USER_NAME_EXISTS` を返します。別人であることを確認して登録する場合は、JSONに `"allow_duplicate": true` を指定します。既存の利用者IDを指定する登録や表示名の更新には、上記のサーバー用コマンドを使います。
 
 分析に成功した測定を、SQLAlchemyを通じてSQLiteに保存します。既定のデータディレクトリでは、実分析のDBは `data/10_measurements/measurements.sqlite3`、サンプルのDBは `data/10_measurements/sample.sqlite3` です。測定結果の初期スキーマは、採用済みの特徴量ごとに数値カラムを持ちます。
@@ -184,8 +186,6 @@ python -m uvicorn fatigue_analysis_api.app:app --env-file .env --host 127.0.0.1 
 ```
 
 別PCへ公開する場合は `--host` にサーバーの公開アドレスを指定します。
-モデルがuid=1000から読めず、確認済みの一時対処を使う場合だけ、サーバ側で
-`.env` に `FF_API_OPENFACE_USER=0:0` を記入します。これはモデル権限の恒久対応ではありません。
 動画の検査に使う`ffprobe`と、`docker compose`がPATH上に必要です。
 
 ### Docker上で実分析APIを起動する
@@ -212,6 +212,12 @@ bash scripts/start-real-api.sh
 この構成のAPIはホストのDockerソケットにアクセスできるため、既存の信頼できる
 利用範囲で運用してください。ffspaceをAPIと並行して手動起動しないでください。
 既に別のAPIが8000番で起動している場合は、既存サービスを適切に切り替えてから起動します。
+
+### OpenFaceのモデルを読み込めないとき
+
+HTTP 500 / `ANALYSIS_FAILED` で `error.stage=au_extraction` の場合は、`data/02_intermediate/api_runs/<analysis_id>.au_extraction.log` を開きます。`Could not find CEN patch experts` が出て、対象のモデルファイルがイメージ内にある場合は、OpenFaceの実行ユーザーが読み取れるか確認します。
+
+開発環境でモデルの権限が原因と確認できた場合は、一時的にサーバーのGit管理外の `.env` に `FF_API_OPENFACE_USER=0:0` を設定できます。Docker版では一括起動スクリプトの `-NoBuild` / `--no-build` で設定を反映します。ホストで直接起動した場合は、`--env-file .env` を指定してAPIを起動し直します。本番の非root対応は [モデル権限の修正タスク](https://app.notion.com/p/42b864fc29e68192b947ca5dc01a500e) で扱います。
 
 ### 実行内容と結果の識別
 
