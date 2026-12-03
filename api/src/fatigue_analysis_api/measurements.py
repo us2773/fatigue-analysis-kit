@@ -6,6 +6,7 @@ from contextlib import contextmanager
 from datetime import UTC
 from pathlib import Path
 from threading import Lock
+from uuid import uuid4
 
 from sqlalchemy import (
     URL,
@@ -19,6 +20,7 @@ from sqlalchemy import (
     UniqueConstraint,
     create_engine,
     event,
+    literal,
     select,
 )
 from sqlalchemy.dialects.sqlite import insert
@@ -167,6 +169,16 @@ class MeasurementStore:
         with self._session() as session:
             users = session.scalars(select(User).order_by(User.user_id))
             return [UserIdentity(user_id=user.user_id, name=user.name) for user in users]
+
+    def create_user(self, name: str, allow_duplicate: bool) -> UserIdentity | None:
+        user = UserIdentity(user_id=uuid4().hex, name=name)
+        values = select(literal(user.user_id), literal(name))
+        if not allow_duplicate:
+            # Check and insert in one SQLite write to avoid racing another registration.
+            values = values.where(~select(User.user_id).where(User.name == name).exists())
+        with self._session() as session:
+            result = session.execute(insert(User.__table__).from_select(["user_id", "name"], values))
+            return user if result.rowcount == 1 else None
 
     def has_user(self, user_id: str) -> bool:
         with self._session() as session:

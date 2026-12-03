@@ -25,6 +25,8 @@ from .models import (
     MeasurementReference,
     Metadata,
     UserDirectory,
+    UserIdentity,
+    UserRegistration,
 )
 from .storage import UploadError, VideoStore, media_extension
 from .video import FFprobeValidator, VideoValidator
@@ -119,6 +121,14 @@ def create_app(
     def list_users(response: Response):
         response.headers["Cache-Control"] = "no-store"
         return UserDirectory(users=measurements.list_users())
+
+    @v2_router.post("/users", response_model=UserIdentity, status_code=201)
+    def register_user(registration: UserRegistration, response: Response):
+        user = measurements.create_user(registration.name, registration.allow_duplicate)
+        if user is None:
+            return resource_error("USER_NAME_EXISTS", "同じ表示名の利用者がすでに登録されています。", 409)
+        response.headers["Cache-Control"] = "no-store"
+        return user
 
     @v2_router.get("/users/{user_id}/measurements", response_model=MeasurementHistory)
     def measurement_history(user_id: str, response: Response):

@@ -121,6 +121,7 @@ Dockerで起動した場合は、同じCompose設定の `exec api` で上記モ�
 | API | 入出力 |
 | --- | --- |
 | `GET /v2/users` | `users` に利用者の `user_id` と `name` を返す。 |
+| `POST /v2/users` | JSONに `name` を指定して登録する。HTTP 201でサーバーが発行した `user_id` と `name` を返す。 |
 | `POST /v2/analyses` | クエリに `pipeline`、`user_id`、時差付きの `captured_at` を指定し、本文に動画のバイナリを送る。 |
 | `GET /v2/users/{user_id}/measurements` | `measurements` に撮影日時が新しい順の測定を返す。`baseline_measurement_id` は現在の基準測定IDで、未設定時は `null`。 |
 | `PUT /v2/users/{user_id}/baseline` | JSONの `measurement_id` に本人の測定IDを指定する。 |
@@ -133,6 +134,8 @@ curl --fail-with-body \
 ```
 
 v2の分析応答は `schema_version: "2.0"` で、保存された測定の `measurement_id`、`user_id`、UTCの `captured_at` を `measurement` に返します。測定IDは分析IDと同じ値です。`partial`、`failed`、DBの保存エラーでは `measurement` は `null` になります。
+
+利用者登録で同じ表示名がすでにある場合は HTTP 409 / `USER_NAME_EXISTS` を返します。別人であることを確認して登録する場合は、JSONに `"allow_duplicate": true` を指定します。既存の利用者IDを指定する登録や表示名の更新には、上記のサーバー用コマンドを使います。
 
 分析に成功した測定を、SQLAlchemyを通じてSQLiteに保存します。既定のデータディレクトリでは、実分析のDBは `data/10_measurements/measurements.sqlite3`、サンプルのDBは `data/10_measurements/sample.sqlite3` です。測定結果の初期スキーマは、採用済みの特徴量ごとに数値カラムを持ちます。
 

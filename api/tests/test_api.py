@@ -175,6 +175,26 @@ def test_health_identifies_sample_backend(client):
     assert client.get("/health").json() == {"status": "ok", "analysis_mode": "sample", "pipelines": ["daily"]}
 
 
+def test_user_registration_assigns_distinct_ids_and_requires_duplicate_confirmation(client):
+    assert client.post("/v2/users", json={"name": "  "}).status_code == 422
+    assert client.post("/v2/users", json={"name": "a", "user_id": "existing"}).status_code == 422
+    created = client.post("/v2/users", json={"name": " 利用者A "})
+    assert created.status_code == 201
+    first = created.json()
+    assert first["name"] == "利用者A"
+    assert client.get("/v2/users").json()["users"] == [first]
+    conflict = client.post("/v2/users", json={"name": "利用者A"})
+    assert conflict.status_code == 409
+    assert conflict.json()["error"]["code"] == "USER_NAME_EXISTS"
+    assert client.get("/v2/users").json()["users"] == [first]
+    another = client.post("/v2/users", json={"name": "利用者A", "allow_duplicate": True})
+    assert another.status_code == 201
+    second = another.json()
+    assert second["user_id"] != first["user_id"]
+    assert second["name"] == first["name"]
+    assert client.get(f'/v2/users/{second["user_id"]}/measurements').json()["measurements"] == []
+
+
 def send_v2(client, user_id="a", captured_at="2026-12-03T09:00:00+09:00"):
     return client.post(
         "/v2/analyses",

@@ -1,8 +1,8 @@
 """Response contract shared by sample and future real analysis adapters."""
 
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, FiniteFloat
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, FiniteFloat, StringConstraints
 
 
 class Contract(BaseModel):
@@ -56,6 +56,11 @@ class UserIdentity(Contract):
 
 class UserDirectory(Contract):
     users: list[UserIdentity]
+
+
+class UserRegistration(Contract):
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+    allow_duplicate: bool = False
 
 
 class MeasurementSummary(Contract):
