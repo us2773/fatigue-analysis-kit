@@ -6,6 +6,8 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
+    env:
+      PYTHONPATH: ${{ github.workspace }}/fatigued-face-space/src
     steps:
       - uses: actions/checkout@v4
         with:
@@ -14,8 +16,6 @@ jobs:
         with:
           python-version: "3.11"
       - run: bash -n run.sh scripts/openface.sh
-      - run: python -m unittest discover -s tests -v
-      - run: python -m pip install pandas==3.0.1
+      - run: python -m pip install -r fatigued-face-space/requirements.txt
+      - run: python -m pytest tests -v
       - run: python -m unittest discover -s fatigued-face-space/tests -p test_one_movie_io.py -v
-        env:
-          PYTHONPATH: fatigued-face-space/src
