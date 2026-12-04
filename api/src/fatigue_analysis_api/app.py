@@ -4,7 +4,6 @@ import asyncio
 import logging
 import os
 from dataclasses import dataclass
-from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
@@ -14,6 +13,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from starlette.requests import ClientDisconnect
 
 from .analysis import Analyzer, SampleAnalyzer
+from .analysis_request import parse_analysis_query, validate_upload_headers
 from .compose_analysis import AnalysisExecutionError, ComposeAnalyzer
 from .measurements import MeasurementDatabaseError, MeasurementStore
 from .models import (
@@ -22,13 +22,12 @@ from .models import (
     AnalysisResponseV2,
     BaselineSelection,
     MeasurementHistory,
-    MeasurementReference,
     Metadata,
     UserDirectory,
     UserIdentity,
     UserRegistration,
 )
-from .storage import UploadError, VideoStore, media_extension
+from .storage import UploadError, VideoStore
 from .video import FFprobeValidator, VideoValidator
 
 logger = logging.getLogger("fatigue_analysis_api")
@@ -171,39 +170,16 @@ def create_app(
                 headers=headers,
             )
 
-        params = request.query_params
-        if ((not v2 and set(params) != {"pipeline"}) or len(params.getlist("pipeline")) != 1
-                or params.get("pipeline") not in allowed_pipelines):
-            return fail(
-                "INVALID_PIPELINE",
-                "許可されたpipelineを1つ指定してください。パラメータの上書きはできません。",
-                400,
-                "request",
+        try:
+            pipeline, measurement = parse_analysis_query(
+                request.query_params, allowed_pipelines, analysis_id, v2=v2
             )
-        measurement = None
-        if v2:
-            if (
-                set(params) != {"pipeline", "user_id", "captured_at"}
-                or len(params.getlist("user_id")) != 1
-                or len(params.getlist("captured_at")) != 1
-                or not params["user_id"].strip()
-            ):
-                return fail(
-                    "INVALID_ANALYSIS_REQUEST",
-                    "pipeline、user_id、captured_atをそれぞれ1つ指定してください。",
-                    400, "request",
-                )
+        except UploadError as exc:
+            return fail(exc.code, str(exc), exc.http_status, "request")
+
+        if measurement is not None:
             try:
-                captured_at = datetime.fromisoformat(params["captured_at"])
-                if captured_at.utcoffset() is None:
-                    raise ValueError("Missing time offset")
-                captured_at = captured_at.astimezone(UTC)
-            except (ValueError, OverflowError):
-                return fail(
-                    "INVALID_CAPTURED_AT", "captured_atに時差付きの撮影日時を指定してください。", 400, "request"
-                )
-            try:
-                registered = await run_adapter(measurements.has_user, params["user_id"])
+                registered = await run_adapter(measurements.has_user, measurement.user_id)
             except (MeasurementDatabaseError, SQLAlchemyError) as exc:
                 return fail(
                     "MEASUREMENT_DB_UNAVAILABLE", "測定結果DBに接続できませんでした。",
@@ -211,23 +187,9 @@ def create_app(
                 )
             if not registered:
                 return fail("USER_NOT_FOUND", "指定された利用者が見つかりません。", 404, "request")
-            measurement = MeasurementReference(
-                measurement_id=analysis_id, user_id=params["user_id"], captured_at=captured_at
-            )
+
         try:
-            extension = media_extension(request.headers.get("content-type", ""))
-            length = request.headers.get("content-length")
-            if length is not None:
-                try:
-                    length = int(length)
-                except ValueError as exc:
-                    raise UploadError(
-                        "INVALID_CONTENT_LENGTH", "Content-Lengthが不正です。"
-                    ) from exc
-                if length < 0:
-                    raise UploadError("INVALID_CONTENT_LENGTH", "Content-Lengthが不正です。")
-                if length > settings.max_upload_bytes:
-                    raise UploadError("VIDEO_TOO_LARGE", "動画の容量が上限を超えています。", 413)
+            extension = validate_upload_headers(request.headers, settings.max_upload_bytes)
         except UploadError as exc:
             return fail(exc.code, str(exc), exc.http_status, "request")
 
@@ -237,6 +199,7 @@ def create_app(
                 409, "request",
             )
 
+        # 入力フォルダは分析間で共有する。受信から保管・測定保存までを一度に1件に限る。
         async with busy:
             stage = "upload"
             video = None
@@ -251,10 +214,10 @@ def create_app(
                     async for chunk in request.stream():
                         pending.write(chunk)
                     video = pending.finish()
+
                 stage = "video_validation"
                 await run_adapter(validator.validate, video)
                 validated = True
-                pipeline = params["pipeline"]
                 metadata.pipeline = getattr(analyzer, "result_pipeline", pipeline)
                 stage = "analysis"
                 result = await run_adapter(analyzer.analyze, video, pipeline)
@@ -279,9 +242,12 @@ def create_app(
                     metadata=metadata,
                     error=error,
                 )
+
                 stage = "archive"
                 store.archive(video, failed=status == "failed")
                 archived = True
+
+                # 一部成功の特徴量は応答に含めるが、履歴に登録するのは全項目が成功した測定だけ。
                 if measurement is not None and status == "succeeded":
                     stage = "measurement_storage"
                     try:
@@ -306,6 +272,7 @@ def create_app(
                 # A class name helps debugging without disclosing paths or raw data.
                 return fail("INTERNAL_ERROR", "サーバ処理に失敗しました。", 500, stage, type(exc).__name__)
             finally:
+                # コンテナの停止を確認できない場合、処理が参照中の入力を元の場所に残す。
                 if video is not None and validated and not archived and not preserve_input:
                     try:
                         store.archive(video, failed=True)
