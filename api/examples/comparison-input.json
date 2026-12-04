@@ -1,0 +1,68 @@
+{
+  "reference": {
+    "measurement_id": "example-reference",
+    "user_id": "example-user",
+    "captured_at": "2026-12-02T07:20:00Z",
+    "features": {
+      "AU02_trend_mean": 2.0,
+      "AU04_trend_mean": 1.3,
+      "AU05_trend_mean": 1.7,
+      "AU14_trend_mean": 0.2,
+      "AU15_trend_mean": 0.1,
+      "AU17_trend_mean": 0.4,
+      "AU45_trend_mean": 0.6,
+      "AU01_trend_var": 0.02,
+      "AU02_trend_var": 0.01,
+      "AU07_trend_var": 0.01,
+      "AU14_trend_var": 0.02,
+      "AU15_trend_var": 0.01,
+      "AU17_trend_var": 0.02,
+      "AU20_trend_var": 0.01,
+      "AU25_trend_var": 0.02,
+      "AU26_trend_var": 0.01,
+      "AU45_trend_var": 0.02,
+      "AU01_peakfreq": 0.2,
+      "AU07_peakfreq": 0.1,
+      "AU25_peakfreq": 0.2,
+      "AU26_peakfreq": 0.0
+    },
+    "metadata": {
+      "pipeline": "analyze",
+      "analysis_version": "example-v1",
+      "parameter_set_id": "example-params"
+    }
+  },
+  "target": {
+    "measurement_id": "example-target",
+    "user_id": "example-user",
+    "captured_at": "2026-12-03T00:15:00Z",
+    "features": {
+      "AU02_trend_mean": 2.18,
+      "AU04_trend_mean": 1.4,
+      "AU05_trend_mean": 1.6,
+      "AU14_trend_mean": 0.2,
+      "AU15_trend_mean": 0.2,
+      "AU17_trend_mean": 0.5,
+      "AU45_trend_mean": 0.7,
+      "AU01_trend_var": 0.01,
+      "AU02_trend_var": 0.01,
+      "AU07_trend_var": 0.03,
+      "AU14_trend_var": 0.01,
+      "AU15_trend_var": 0.02,
+      "AU17_trend_var": 0.02,
+      "AU20_trend_var": 0.02,
+      "AU25_trend_var": 0.03,
+      "AU26_trend_var": 0.02,
+      "AU45_trend_var": 0.02,
+      "AU01_peakfreq": 0.1,
+      "AU07_peakfreq": 0.3,
+      "AU25_peakfreq": 0.1,
+      "AU26_peakfreq": 0.2
+    },
+    "metadata": {
+      "pipeline": "analyze",
+      "analysis_version": "example-v1",
+      "parameter_set_id": "example-params"
+    }
+  }
+}
