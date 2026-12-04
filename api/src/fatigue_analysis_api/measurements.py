@@ -191,6 +191,7 @@ class MeasurementStore:
         metadata: Metadata,
     ) -> None:
         values = {feature.id: feature.value for feature in result.features}
+        # 特徴量IDを列名として使うため、重複・未定義の列・欠損値を保存前に検出する。
         if (
             len(values) != len(result.features)
             or not values
@@ -198,7 +199,7 @@ class MeasurementStore:
             or any(value is None for value in values.values())
         ):
             raise ValueError("Result is incompatible with the measurement schema")
-        # A fixed UTC format keeps sorting consistent even with fractional seconds.
+        # 履歴は日時文字列で並べるため、時差と小数秒の桁数をそろえる。
         captured_at = measurement.captured_at.astimezone(UTC).isoformat(timespec="microseconds")
         with self._session() as session:
             session.add(

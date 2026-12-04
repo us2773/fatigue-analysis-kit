@@ -120,32 +120,48 @@ class ComposeAnalyzer:
         return manifest
 
     def analyze(self, video: Path, pipeline: str) -> AnalysisResult:
+        """受信した動画をOpenFaceとKedroに渡し、今回の分析で生成した結果を読み出す。"""
         analysis_id = UUID(video.stem).hex
         stage = "select_movie"
         try:
             selected = self._kedro(analysis_id, stage, params={
                 "openface": {"input_ext": f"/*{video.suffix}"},
             })
+            # KedroとAPIが同じ動画を選択したことを、OpenFaceの起動前に照合する。
             movies = json.loads(self._output_path(selected, stage).read_text(encoding="utf-8"))
             if movies != [video.stem]:
                 raise AnalysisExecutionError("VIDEO_MISMATCH", stage)
             config = selected["openface"]
-            expected_paths = {"input_dir": "data/01_raw/movie",
-                              "temporary_dir": "data/02_intermediate/openface_temporary",
-                              "result_dir": "data/02_intermediate/openface_result"}
+            expected_paths = {
+                "input_dir": "data/01_raw/movie",
+                "temporary_dir": "data/02_intermediate/openface_temporary",
+                "result_dir": "data/02_intermediate/openface_result",
+            }
             if any(str(config.get(key)).rstrip("/") != value for key, value in expected_paths.items()):
                 raise ValueError("API and OpenFace must use the shared standard data paths")
             if config.get("au_model") not in {"static", "dynamic"}:
                 raise ValueError("Unsupported OpenFace AU model")
+
             stage = "au_extraction"
             self._run_service(analysis_id, stage, "openface", [video.stem, config["au_model"]])
             stage = "analyze"
             features = self._kedro(analysis_id, stage)
+
+            # 共有ディレクトリには過去の結果もあるため、直前に保存した特徴量の版を指定する。
             stage = "json_response"
-            response_manifest = self._kedro(analysis_id, stage, params={"json_response": {
-                "analysis_id": analysis_id, "expected_movie_name": video.name,
-                "analysis_version": self.version, "parameter_set_id": self.parameter_set_id,
-            }}, versions={"filtered_integrated_feature": features["version"]})
+            response_manifest = self._kedro(
+                analysis_id,
+                stage,
+                params={
+                    "json_response": {
+                        "analysis_id": analysis_id,
+                        "expected_movie_name": video.name,
+                        "analysis_version": self.version,
+                        "parameter_set_id": self.parameter_set_id,
+                    }
+                },
+                versions={"filtered_integrated_feature": features["version"]},
+            )
             response = AnalysisResponse.model_validate_json(
                 self._output_path(response_manifest, stage).read_text(encoding="utf-8")
             )
