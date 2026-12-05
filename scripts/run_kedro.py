@@ -12,7 +12,7 @@ from kedro.framework.startup import bootstrap_project
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--env", required=True)
-    parser.add_argument("--pipeline", choices=["select_movie", "analyze", "json_response"], required=True)
+    parser.add_argument("--pipeline", choices=["select_movie", "analyze", "extract_all_features", "json_response"], required=True)
     parser.add_argument("--manifest", type=Path, required=True)
     parser.add_argument("--params-json", default="{}")
     parser.add_argument("--load-versions-json", default="{}")
@@ -25,7 +25,7 @@ def main():
         catalog = context.config_loader["catalog"]
         session.run(pipeline_name=args.pipeline, load_versions=json.loads(args.load_versions_json))
         output = {"select_movie": "movie_list", "analyze": "filtered_integrated_feature",
-                  "json_response": "json_response"}[args.pipeline]
+                  "extract_all_features": "integrated_feature", "json_response": "json_response"}[args.pipeline]
         config = catalog[output]
         if args.pipeline != "select_movie" and not config.get("versioned"):
             raise ValueError(f"API output {output} must be versioned")

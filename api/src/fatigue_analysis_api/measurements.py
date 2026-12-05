@@ -2,16 +2,17 @@
 
 import argparse
 import os
-from contextlib import contextmanager
+import sqlite3
+from contextlib import closing, contextmanager
 from datetime import UTC
 from pathlib import Path
 from threading import Lock
 from uuid import uuid4
 
+import yaml
 from sqlalchemy import (
     URL,
     Column,
-    Float,
     ForeignKey,
     ForeignKeyConstraint,
     Index,
@@ -29,6 +30,8 @@ from sqlalchemy.pool import NullPool
 
 from .models import (
     AnalysisResult,
+    AnalysisError,
+    Feature,
     MeasurementHistory,
     MeasurementReference,
     MeasurementSnapshot,
@@ -38,16 +41,35 @@ from .models import (
 )
 
 
-# Initial database schema. Adding a selected feature requires a schema migration.
-FEATURE_COLUMNS = (
-    "AU02_trend_mean", "AU04_trend_mean", "AU05_trend_mean", "AU14_trend_mean",
-    "AU15_trend_mean", "AU17_trend_mean", "AU45_trend_mean",
-    "AU01_trend_var", "AU02_trend_var", "AU07_trend_var", "AU14_trend_var",
-    "AU15_trend_var", "AU17_trend_var", "AU20_trend_var", "AU25_trend_var",
-    "AU26_trend_var", "AU45_trend_var",
-    "AU01_peakfreq", "AU07_peakfreq", "AU25_peakfreq", "AU26_peakfreq",
-)
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
+
+
+def load_selection() -> dict[str, str]:
+    """Read the adopted map once per operation, preserving its presentation order."""
+    root = Path(os.environ.get("FF_API_PROJECT_DIR", Path(__file__).resolve().parents[3]))
+    default_path = (root / "fatigued-face-space" / "src"
+                    / "fatigued_face_space" / "common" / "selected_features_map.yaml")
+    path = Path(os.environ.get("FF_SELECTED_FEATURES_MAP", default_path))
+    with path.open(encoding="utf-8") as stream:
+        entries = yaml.safe_load(stream)["selected_features"]
+    labels = {entry["id"]: entry["label"] for entry in entries}
+    if not labels or len(labels) != len(entries) or not all(
+        isinstance(text, str) and text.strip() for pair in labels.items() for text in pair
+    ):
+        raise ValueError("Invalid selected feature IDs or labels")
+    return labels
+
+
+def selected_result(values: dict[str, float | None], labels: dict[str, str]) -> AnalysisResult:
+    features = []
+    for feature_id, label in labels.items():
+        value = values[feature_id]
+        error = None if value is not None else AnalysisError(
+            code="FEATURE_VALUE_UNAVAILABLE", stage="json_response",
+            message="特徴量の値が欠損、非数値、または非有限値です。",
+        )
+        features.append(Feature(id=feature_id, label=label, value=value, error=error))
+    return AnalysisResult(features=features)
 
 
 class Base(DeclarativeBase):
@@ -71,7 +93,6 @@ class Measurement(Base):
         Column("pipeline", String),
         Column("analysis_version", String),
         Column("parameter_set_id", String),
-        *(Column(feature, Float) for feature in FEATURE_COLUMNS),
         UniqueConstraint("user_id", "measurement_id"),
     )
 
@@ -82,6 +103,14 @@ Index(
     Measurement.captured_at.desc(),
     Measurement.measurement_id.desc(),
 )
+
+
+class MeasurementFeature(Base):
+    __tablename__ = "measurement_features"
+
+    measurement_id: Mapped[str] = mapped_column(ForeignKey("measurements.measurement_id"), primary_key=True)
+    feature_id: Mapped[str] = mapped_column(primary_key=True)
+    feature_value: Mapped[float | None]
 
 
 class UserBaseline(Base):
@@ -118,7 +147,8 @@ def _begin_transaction(connection) -> None:
 class MeasurementStore:
     def __init__(self, data_dir: Path, mode: str):
         filename = "measurements.sqlite3" if mode == "real" else "sample.sqlite3"
-        self.path = data_dir / "10_measurements" / filename
+        self._legacy_path = data_dir / "10_measurements" / filename
+        self.path = self._legacy_path.with_stem(self._legacy_path.stem + "_v2")
         self._engine = create_engine(
             URL.create("sqlite+pysqlite", database=str(self.path.resolve())),
             poolclass=NullPool,
@@ -141,6 +171,15 @@ class MeasurementStore:
                 version = connection.exec_driver_sql("PRAGMA user_version").scalar_one()
                 if version == 0:
                     Base.metadata.create_all(connection)
+                    if self._legacy_path.is_file():
+                        uri = self._legacy_path.resolve().as_uri() + "?mode=ro"
+                        with closing(sqlite3.connect(uri, uri=True)) as legacy:
+                            if legacy.execute("PRAGMA user_version").fetchone() != (1,):
+                                raise MeasurementDatabaseError("Unsupported legacy measurement schema")
+                            users = [{"user_id": uid, "name": name} for uid, name in
+                                     legacy.execute("SELECT user_id, name FROM users")]
+                        if users:
+                            connection.execute(insert(User), users)
                     connection.exec_driver_sql(f"PRAGMA user_version = {SCHEMA_VERSION}")
                 elif version != SCHEMA_VERSION:
                     raise MeasurementDatabaseError("Unsupported measurement database schema")
@@ -187,18 +226,10 @@ class MeasurementStore:
     def save_measurement(
         self,
         measurement: MeasurementReference,
-        result: AnalysisResult,
+        values: dict[str, float | None],
         metadata: Metadata,
-    ) -> None:
-        values = {feature.id: feature.value for feature in result.features}
-        # 特徴量IDを列名として使うため、重複・未定義の列・欠損値を保存前に検出する。
-        if (
-            len(values) != len(result.features)
-            or not values
-            or values.keys() - FEATURE_COLUMNS
-            or any(value is None for value in values.values())
-        ):
-            raise ValueError("Result is incompatible with the measurement schema")
+        selected_ids: list[str],
+    ) -> dict[str, float | None]:
         # 履歴は日時文字列で並べるため、時差と小数秒の桁数をそろえる。
         captured_at = measurement.captured_at.astimezone(UTC).isoformat(timespec="microseconds")
         with self._session() as session:
@@ -210,9 +241,26 @@ class MeasurementStore:
                     pipeline=metadata.pipeline,
                     analysis_version=metadata.analysis_version,
                     parameter_set_id=metadata.parameter_set_id,
-                    **values,
                 )
             )
+
+            session.flush()
+            session.execute(insert(MeasurementFeature), [
+                {"measurement_id": measurement.measurement_id, "feature_id": key, "feature_value": value}
+                for key, value in values.items()
+            ])
+            return self._selected_values(session, measurement.measurement_id, selected_ids)
+
+    @staticmethod
+    def _selected_values(session, measurement_id, selected_ids):
+        rows = session.execute(
+            select(MeasurementFeature.feature_id, MeasurementFeature.feature_value).where(
+                MeasurementFeature.measurement_id == measurement_id,
+                MeasurementFeature.feature_id.in_(selected_ids),
+            )
+        )
+        values = dict(rows.all())
+        return {key: values.get(key) for key in selected_ids}
 
     def get_measurement(self, user_id: str, measurement_id: str) -> MeasurementSnapshot | None:
         with self._session() as session:
@@ -227,7 +275,7 @@ class MeasurementStore:
                 measurement_id=row.measurement_id,
                 user_id=row.user_id,
                 captured_at=row.captured_at,
-                features={feature: getattr(row, feature) for feature in FEATURE_COLUMNS},
+                features=self._selected_values(session, measurement_id, list(load_selection())),
                 metadata=Metadata(
                     pipeline=row.pipeline,
                     analysis_version=row.analysis_version,

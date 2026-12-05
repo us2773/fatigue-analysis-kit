@@ -7,6 +7,8 @@ import subprocess
 from pathlib import Path, PurePosixPath
 from uuid import UUID
 
+import pyarrow.parquet as parquet
+
 from .models import AnalysisResponse, AnalysisResult
 
 
@@ -49,6 +51,7 @@ class ComposeAnalyzer:
             base = host_project_dir.rstrip("/\\").replace("\\", "/")
             self.child_env.update({
                 "STACK_DATA_DIR": base + "/data", "STACK_SCRIPTS_DIR": base + "/scripts",
+                "STACK_SELECTION_DIR": base + "/fatigued-face-space/src/fatigued_face_space/common",
                 "STACK_CONF_DIR": base + "/fatigued-face-space/conf",
                 "STACK_LOGGING_CONFIG": base + "/container-logging.yml",
             })
@@ -88,7 +91,7 @@ class ComposeAnalyzer:
 
     def _output_path(self, manifest: dict, stage: str) -> Path:
         expected = {"select_movie": "movie_list", "analyze": "filtered_integrated_feature",
-                    "json_response": "json_response"}[stage]
+                    "extract_all_features": "integrated_feature", "json_response": "json_response"}[stage]
         if manifest.get("pipeline") != stage or manifest.get("dataset") != expected:
             raise ValueError("Unexpected pipeline output manifest")
         raw = PurePosixPath(manifest["filepath"])
@@ -119,7 +122,7 @@ class ComposeAnalyzer:
         self._output_path(manifest, stage)
         return manifest
 
-    def analyze(self, video: Path, pipeline: str) -> AnalysisResult:
+    def _extract_aus(self, video: Path) -> str:
         """受信した動画をOpenFaceとKedroに渡し、今回の分析で生成した結果を読み出す。"""
         analysis_id = UUID(video.stem).hex
         stage = "select_movie"
@@ -144,6 +147,40 @@ class ComposeAnalyzer:
 
             stage = "au_extraction"
             self._run_service(analysis_id, stage, "openface", [video.stem, config["au_model"]])
+            return analysis_id
+        except AnalysisExecutionError:
+            raise
+        except Exception as exc:
+            raise AnalysisExecutionError("INVALID_ANALYSIS_OUTPUT", stage) from exc
+
+    def extract_all(self, video: Path) -> dict[str, float | None]:
+        analysis_id = self._extract_aus(video)
+        stage = "extract_all_features"
+        try:
+            manifest = self._kedro(analysis_id, stage)
+            table = parquet.read_table(self._output_path(manifest, stage))
+            pandas_metadata = table.schema.pandas_metadata or {}
+            index_columns = pandas_metadata.get("index_columns", [])
+            if (table.num_rows != 1 or len(index_columns) != 1
+                    or len(set(table.column_names)) != len(table.column_names)):
+                raise ValueError("Expected one indexed movie with unique feature IDs")
+            row = table.to_pylist()[0]
+            if row.pop(index_columns[0]) != analysis_id:
+                raise AnalysisExecutionError("ANALYSIS_ID_MISMATCH", stage)
+            if not row:
+                raise ValueError("No extracted features")
+            return {
+                key: float(value) if type(value) in (int, float) and math.isfinite(value) else None
+                for key, value in row.items()
+            }
+        except AnalysisExecutionError:
+            raise
+        except Exception as exc:
+            raise AnalysisExecutionError("INVALID_ANALYSIS_OUTPUT", stage) from exc
+
+    def analyze(self, video: Path, pipeline: str) -> AnalysisResult:
+        analysis_id = self._extract_aus(video)
+        try:
             stage = "analyze"
             features = self._kedro(analysis_id, stage)
 

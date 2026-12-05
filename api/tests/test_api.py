@@ -204,7 +204,15 @@ def send_v2(client, user_id="a", captured_at="2026-12-03T09:00:00+09:00"):
     )
 
 
-def test_v2_saves_measurements_in_capture_order_and_scopes_the_baseline(tmp_path):
+def test_v2_saves_measurements_in_capture_order_and_scopes_the_baseline(tmp_path, monkeypatch):
+    feature_map = tmp_path / "selection.yaml"
+    feature_map.write_text(
+        "selected_features:\n"
+        "  - {id: AU02_trend_mean, label: AU02, tired_dir: up}\n"
+        "  - {id: AU04_trend_mean, label: AU04, tired_dir: up}\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("FF_SELECTED_FEATURES_MAP", str(feature_map))
     settings = Settings(tmp_path)
     store = MeasurementStore(tmp_path, "sample")
     store.register_user("a", "利用者A")

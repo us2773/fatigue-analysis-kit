@@ -139,7 +139,9 @@ v2の分析応答は `schema_version: "2.0"` で、保存された測定の `mea
 
 利用者登録で同じ表示名がすでにある場合は HTTP 409 / `USER_NAME_EXISTS` を返します。別人であることを確認して登録する場合は、JSONに `"allow_duplicate": true` を指定します。既存の利用者IDを指定する登録や表示名の更新には、上記のサーバー用コマンドを使います。
 
-分析に成功した測定を、SQLAlchemyを通じてSQLiteに保存します。既定のデータディレクトリでは、実分析のDBは `data/10_measurements/measurements.sqlite3`、サンプルのDBは `data/10_measurements/sample.sqlite3` です。測定結果の初期スキーマは、採用済みの特徴量ごとに数値カラムを持ちます。
+分析に成功した測定をSQLiteに保存します。第2版のDBは実分析が `data/10_measurements/measurements_v2.sqlite3`、サンプルが `sample_v2.sqlite3` です。各モードの初回利用時に、新しいDBを作り、同じディレクトリの旧DB（`measurements.sqlite3` または `sample.sqlite3`）があれば利用者IDと名前をコピーします。旧DBはそのまま残り、新DBの測定履歴と基準表情は空から始まります。
+
+`measurements` に測定と分析条件、`measurement_features` に測定ID・特徴量ID・値を同じトランザクションで登録します。実分析では各AUのトレンド平均・分散・ピーク頻度を全件保存し、算出不能な値はNULLとします。成功・部分成功は従来どおり選定特徴量で判定し、成功した測定だけを登録します。比較用の取得時には、その時点の選定マップにあるIDで明細を検索します。
 
 ### 比較モジュールへ渡す測定データ
 
@@ -221,15 +223,13 @@ HTTP 500 / `ANALYSIS_FAILED` で `error.stage=au_extraction` の場合は、`dat
 
 ### 実行内容と結果の識別
 
-- `select_movie` → 選択動画名の照合 → OpenFace → `analyze` → `json_response`の順です。
-- 外部の`pipeline=daily`は既存クライアント用の別名として維持し、realでは`pipeline=analyze`も受け付けます。`metadata.pipeline`は実行した`analyze`です。
-- `analysis_id`はAPIが発行したUUIDを使い、`json_response`だけへ期待する動画名と共に渡します。分析パイプラインの先頭からIDを渡す変更はありません。
-- Kedroの実行補助が成功後に出力マニフェストを保存します。APIは今回の分析版をJSON生成へ渡し、今回のJSON版だけを読みます。ID・メタデータも照合し、過去の最新出力を代用しません。
+- 実分析のv2は `select_movie` → 選択動画名の照合 → OpenFace → `extract_all_features` の順です。実行マニフェストが指す最終出力 `integrated_feature` の版と動画IDを確認して保存し、選定マップのIDでDBから取得した値をマップ順に返します。
+- v1は従来どおりOpenFaceの後に `analyze` と `json_response` を実行します。両APIとも外部のパイプライン名（`daily` / `analyze`）と実分析の応答項目 `metadata.pipeline=analyze` を維持します。
 - 現行のOpenFaceスクリプトとの整合性のため、環境の入力・一時・AU結果ディレクトリは共通の標準パスを使います。AUモデルは採用環境の`openface.au_model`を使います。
 - 工程別ログと出力マニフェストは`data/02_intermediate/api_runs/`にあります。
 - `FF_API_STAGE_TIMEOUT`は1工程あたりの上限秒数（既定600）です。超過時はそのリクエスト固有名のコンテナを停止・除去します。停止を確認できなければ入力を残し、次の受付を拒否します。`ANALYSIS_STOP_UNCONFIRMED`の際は残存コンテナを確認してから復旧してください。
 - `FF_API_ANALYSIS_VERSION`・`FF_API_PARAMETER_SET_ID`はサーバ管理の版・設定IDです。未指定時はnullを返し、仮の版を実際の構成と偽って付けません。
-- Dockerで使う採用済みYAMLを変更したら`docker compose build kedro`が必要です。APIコンテナ内のソースは読み取り専用なので、`kedro set filter`はソースチェックアウトの開発環境で実行します。
+- ComposeではAPIとKedroがホストの `fatigued-face-space/src/fatigued_face_space/common/selected_features_map.yaml` を読みます。選定の更新は次の分析・取得から反映されます。APIを直接起動する場合、必要に応じて `FF_SELECTED_FEATURES_MAP` で同じファイルの絶対パスを指定できます。
 
 `app.py`が通信、`storage.py`が受信ファイルの保存、`video.py`が動画確認、`analysis.py`が分析アダプター、
 `models.py`がレスポンスの型を担当します。

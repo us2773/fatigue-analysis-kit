@@ -15,7 +15,7 @@ from starlette.requests import ClientDisconnect
 from .analysis import Analyzer, SampleAnalyzer
 from .analysis_request import parse_analysis_query, validate_upload_headers
 from .compose_analysis import AnalysisExecutionError, ComposeAnalyzer
-from .measurements import MeasurementDatabaseError, MeasurementStore
+from .measurements import MeasurementDatabaseError, MeasurementStore, load_selection, selected_result
 from .models import (
     AnalysisError,
     AnalysisResponse,
@@ -220,7 +220,16 @@ def create_app(
                 validated = True
                 metadata.pipeline = getattr(analyzer, "result_pipeline", pipeline)
                 stage = "analysis"
-                result = await run_adapter(analyzer.analyze, video, pipeline)
+                extract_for_storage = measurement is not None and isinstance(analyzer, ComposeAnalyzer)
+                if extract_for_storage:
+                    values = await run_adapter(analyzer.extract_all, video)
+                    labels = load_selection()
+                    if not labels.keys() <= values.keys():
+                        raise AnalysisExecutionError("INVALID_ANALYSIS_OUTPUT", "json_response")
+                    result = selected_result(values, labels)
+                else:
+                    result = await run_adapter(analyzer.analyze, video, pipeline)
+                    values = {feature.id: feature.value for feature in result.features}
                 available = sum(feature.value is not None for feature in result.features)
                 if not available:
                     status = "failed"
@@ -251,7 +260,12 @@ def create_app(
                 if measurement is not None and status == "succeeded":
                     stage = "measurement_storage"
                     try:
-                        await run_adapter(measurements.save_measurement, measurement, result, metadata)
+                        saved = await run_adapter(
+                            measurements.save_measurement, measurement, values, metadata,
+                            list(labels) if extract_for_storage else list(values),
+                        )
+                        if extract_for_storage:
+                            response.result = selected_result(saved, labels)
                     except (MeasurementDatabaseError, SQLAlchemyError, ValueError) as exc:
                         return fail(
                             "MEASUREMENT_SAVE_FAILED", "測定結果を保存できませんでした。",
