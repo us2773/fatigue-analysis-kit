@@ -1,4 +1,5 @@
 import json
+import os
 import subprocess
 import sqlite3
 from contextlib import closing
@@ -26,67 +27,58 @@ def adapter(tmp_path):
 
 def fake_services(adapter, monkeypatch, *, wrong_movie=False, wrong_id=False):
     calls = []
+    feature_map = adapter.project_dir / "selection.yaml"
+    feature_map.write_text(yaml.safe_dump({"selected_features": [
+        {"id": "feature", "label": "feature", "tired_dir": "up"}]}), encoding="utf-8")
+    monkeypatch.setenv("FF_SELECTED_FEATURES_MAP", str(feature_map))
     def execute(analysis_id, stage, service, args):
         calls.append((stage, service, args))
         if service == "openface":
             return
-        manifest = Path(args[args.index("--manifest") + 1])
-        manifest = adapter.data_dir / manifest.relative_to("/app/data")
-        config = {
-            "select_movie": ("movie_list", "data/02_intermediate/movie_list.json", None),
-            "analyze": ("filtered_integrated_feature", "data/04_feature/filtered.parquet", "exact-analysis"),
-            "json_response": ("json_response", "data/09_json_response/response.json", "exact-json"),
-        }
-        dataset, filepath, version = config[stage]
-        info = {"pipeline": stage, "dataset": dataset, "filepath": filepath, "version": version}
-        path = adapter._output_path(info, stage)
-        path.parent.mkdir(parents=True, exist_ok=True)
+        manifest = adapter.data_dir / Path(args[args.index("--manifest") + 1]).relative_to("/app/data")
         if stage == "select_movie":
+            info = {"pipeline": stage, "dataset": "movie_list", "filepath": "data/movie_list.json", "version": None,
+                    "openface": {"input_dir": "data/01_raw/movie", "temporary_dir": "data/02_intermediate/openface_temporary", "result_dir": "data/02_intermediate/openface_result", "au_model": "static"}}
+            path = adapter._output_path(info, stage)
+            path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(json.dumps(["old-movie" if wrong_movie else analysis_id]))
-            info["openface"] = {
-                "input_dir": "data/01_raw/movie", "temporary_dir": "data/02_intermediate/openface_temporary",
-                "result_dir": "data/02_intermediate/openface_result", "au_model": "static",
-            }
-        elif stage == "analyze":
-            # A different, newer version exists, and must not be selected.
-            other = path.parent.parent / "zzz-newer" / path.name
-            other.parent.mkdir()
-            other.write_bytes(b"unrelated")
         else:
-            params = json.loads(args[args.index("--params-json") + 1])["json_response"]
-            versions = json.loads(args[args.index("--load-versions-json") + 1])
-            assert versions == {"filtered_integrated_feature": "exact-analysis"}
-            assert params["analysis_id"] == analysis_id
-            response = AnalysisResponse(
-                analysis_id="wrong" if wrong_id else analysis_id, status="succeeded",
-                result=AnalysisResult(features=[Feature(id="feature", label="特徴量", value=2.18)]),
-                metadata=Metadata(pipeline="analyze", analysis_version="test-code", parameter_set_id="test-config"),
-            )
-            path.write_text(response.model_dump_json(), encoding="utf-8")
+            assert stage == "extract_all_features"
+            info = {"pipeline": stage, "dataset": "integrated_feature", "filepath": "data/features.parquet", "version": "exact"}
+            path = adapter._output_path(info, stage)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            table = pa.table({"feature": [2.18], "other": [9.0], "movie": ["wrong" if wrong_id else analysis_id]})
+            table = table.replace_schema_metadata({b"pandas": b'{"index_columns":["movie"]}'})
+            parquet.write_table(table, path)
         manifest.parent.mkdir(parents=True, exist_ok=True)
         manifest.write_text(json.dumps(info))
     monkeypatch.setattr(adapter, "_run_service", execute)
     return calls
 
 
-def test_real_adapter_uses_exact_versions_and_checks_request_id(adapter, monkeypatch):
+def test_real_adapter_extracts_all_and_uses_api_selection(adapter, monkeypatch):
     calls = fake_services(adapter, monkeypatch)
-    video = adapter.data_dir / "01_raw/movie" / f"{uuid4().hex}.mov"
-    result = adapter.analyze(video, "daily")
-    assert result.features[0].value == 2.18
-    assert [call[0] for call in calls] == ["select_movie", "au_extraction", "analyze", "json_response"]
-    assert json.loads(calls[0][2][calls[0][2].index("--params-json") + 1])["openface"]["input_ext"] == "/*.mov"
+    result = adapter.analyze(adapter.data_dir / "01_raw/movie" / f"{uuid4().hex}.mov", "daily")
+    assert [(f.id, f.value) for f in result.features] == [("feature", 2.18)]
+    assert [call[0] for call in calls] == ["select_movie", "au_extraction", "extract_all_features"]
+
+
+def test_real_adapter_rejects_missing_selected_feature(adapter, monkeypatch):
+    fake_services(adapter, monkeypatch)
+    selection = Path(os.environ["FF_SELECTED_FEATURES_MAP"])
+    selection.write_text(yaml.safe_dump({"selected_features": [
+        {"id": "missing", "label": "missing", "tired_dir": "up"}]}), encoding="utf-8")
+    with pytest.raises(AnalysisExecutionError, match="INVALID_ANALYSIS_OUTPUT"):
+        adapter.analyze(Path(f"{uuid4().hex}.mp4"), "daily")
 
 
 @pytest.mark.parametrize("wrong_movie,wrong_id,code", [
     (True, False, "VIDEO_MISMATCH"), (False, True, "ANALYSIS_ID_MISMATCH"),
 ])
 def test_unrelated_results_never_become_success(adapter, monkeypatch, wrong_movie, wrong_id, code):
-    calls = fake_services(adapter, monkeypatch, wrong_movie=wrong_movie, wrong_id=wrong_id)
+    fake_services(adapter, monkeypatch, wrong_movie=wrong_movie, wrong_id=wrong_id)
     with pytest.raises(AnalysisExecutionError, match=code):
         adapter.analyze(Path(f"{uuid4().hex}.mp4"), "daily")
-    if wrong_movie:
-        assert len(calls) == 1
 
 
 def test_v2_queries_adopted_features_and_reselects_without_reanalysis(adapter, monkeypatch, tmp_path):

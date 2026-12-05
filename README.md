@@ -71,21 +71,21 @@ OpenFace には動画名を引数で渡します。動画は `/data/01_raw/movie
 ```bash
 docker compose run --rm kedro run --env=my_experiment --pipeline=select_movie
 docker compose run --rm openface sample static
-docker compose run --rm kedro run --env=my_experiment --pipeline=analyze
+docker compose run --rm kedro run --env=my_experiment --pipeline=extract_all_features
 ```
 
 同じ `data/` を使う実行は一つずつ行ってください。`movie_list.json` は今回の選択を保持する共通ファイルです。
 
-### JSON生成とAPI向けの出力版の受け渡し
+### 選定特徴量とAPI向けの出力
 
-分析サブモジュールには独立した`json_response` Pipelineがあります。
-採用済みYAMLの共通配置・`kedro set filter`・JSON単独生成のコマンドは
-[`fatigued-face-space/README.md`](fatigued-face-space/README.md)を参照してください。
-YAMLを採用した後は`docker compose build kedro`で反映します。
+システムは `extract_all_features` で全特徴量を算出し、API 側で選定・結果生成します。
+実験結果の採用は [`fatigued-face-space/README.md`](fatigued-face-space/README.md) の
+`kedro set filter --output` を使い、出力先に `api/config/selected_features_map.yaml` を指定します。
+このファイルは Git で追跡しないため、新しい環境には個別に配置してください。
+API は配置した YAML を読み込みます。Kedro の再ビルドは不要です。
 
-`scripts/run_kedro.py`はAPI用の実行補助です。各Pipelineが成功した後だけ、
-実際に保存したデータセットと版をリクエスト固有のマニフェストへ記録します。
-JSON生成では分析時のParquet版を明示して読み、APIも今回のJSON版だけを読みます。
+`scripts/run_kedro.py` は各パイプラインが成功した後、保存した出力と版をマニフェストへ記録します。
+
 マニフェスト・工程別ログは`data/02_intermediate/api_runs/`へ保存されます。
 OpenFaceの明示実行はMP4とMOVに対応します。
 
@@ -96,7 +96,7 @@ OpenFaceの明示実行はMP4とMOVに対応します。
 ## 注意点
 
 - `data/02_intermediate/openface_result/<動画名>.parquet` がある動画は処理済みとして OpenFace を省略します。再解析する場合は関連する既存結果を確認し、別の `data/` で実行することを推奨します。
-- CSV 読み込み後は、その処理で読み込んだ一時 CSV だけを削除します。`analyze` は選択した一本の CSV のみを読み込み・削除します。CSV を Parquet に保存する途中で失敗した場合は、OpenFace を再実行して CSV を生成し直してください。
+- CSV 読み込み後は、その処理で読み込んだ一時 CSV だけを削除します。`extract_all_features` は選択した一本の CSV のみを読み込み・削除します。CSV を Parquet に保存する途中で失敗した場合は、OpenFace を再実行して CSV を生成し直してください。
 - OpenFace は既定で既存実装と同じ static AU モデルを使います。画像等の補助出力は一時領域に作られ、CSV のみ引き渡します。
 - `latest` は将来更新される可能性があるため、厳密な再現性が必要になった時点で動作確認済みのイメージ digest を固定してください。
 - データや実験設定には機微情報が含まれ得るため、公開リポジトリに追加する前に内容を確認してください。

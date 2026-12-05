@@ -224,12 +224,12 @@ HTTP 500 / `ANALYSIS_FAILED` で `error.stage=au_extraction` の場合は、`dat
 ### 実行内容と結果の識別
 
 - 実分析のv2は `select_movie` → 選択動画名の照合 → OpenFace → `extract_all_features` の順です。実行マニフェストが指す最終出力 `integrated_feature` の版と動画IDを確認して保存し、選定マップのIDでDBから取得した値をマップ順に返します。
-- v1は従来どおりOpenFaceの後に `analyze` と `json_response` を実行します。両APIとも外部のパイプライン名（`daily` / `analyze`）と実分析の応答項目 `metadata.pipeline=analyze` を維持します。
+- v1も OpenFace の後に `extract_all_features` を実行し、API 側で選定とレスポンス生成を行います。両APIとも外部のパイプライン名（`daily` / `analyze`）と実分析の応答項目 `metadata.pipeline=analyze` を維持します。
 - 現行のOpenFaceスクリプトとの整合性のため、環境の入力・一時・AU結果ディレクトリは共通の標準パスを使います。AUモデルは採用環境の`openface.au_model`を使います。
 - 工程別ログと出力マニフェストは`data/02_intermediate/api_runs/`にあります。
 - `FF_API_STAGE_TIMEOUT`は1工程あたりの上限秒数（既定600）です。超過時はそのリクエスト固有名のコンテナを停止・除去します。停止を確認できなければ入力を残し、次の受付を拒否します。`ANALYSIS_STOP_UNCONFIRMED`の際は残存コンテナを確認してから復旧してください。
 - `FF_API_ANALYSIS_VERSION`・`FF_API_PARAMETER_SET_ID`はサーバ管理の版・設定IDです。未指定時はnullを返し、仮の版を実際の構成と偽って付けません。
-- ComposeではAPIとKedroがホストの `api/config/selected_features_map.yaml` を読みます。選定の更新は次の分析・取得から反映されます。APIを直接起動する場合、必要に応じて `FF_SELECTED_FEATURES_MAP` で同じファイルの絶対パスを指定できます。
+- ComposeではAPIがホストの `api/config/selected_features_map.yaml` を読みます。このファイルは Git で追跡しないため、新しい環境では実験結果を個別に配置してください。選定の更新は次の分析・取得から反映されます。APIを直接起動する場合、必要に応じて `FF_SELECTED_FEATURES_MAP` で同じファイルの絶対パスを指定できます。
 
 `app.py`が通信、`storage.py`が受信ファイルの保存、`video.py`が動画確認、`analysis.py`が分析アダプター、
 `models.py`がレスポンスの型を担当します。

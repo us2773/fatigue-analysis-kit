@@ -9,7 +9,8 @@ from uuid import UUID
 
 import pyarrow.parquet as parquet
 
-from .models import AnalysisResponse, AnalysisResult
+from .models import AnalysisResult
+from .measurements import load_selection, selected_result
 
 
 class AnalysisExecutionError(Exception):
@@ -51,7 +52,6 @@ class ComposeAnalyzer:
             base = host_project_dir.rstrip("/\\").replace("\\", "/")
             self.child_env.update({
                 "STACK_DATA_DIR": base + "/data", "STACK_SCRIPTS_DIR": base + "/scripts",
-                "STACK_SELECTION_DIR": base + "/api/config",
                 "STACK_CONF_DIR": base + "/fatigued-face-space/conf",
                 "STACK_LOGGING_CONFIG": base + "/container-logging.yml",
             })
@@ -179,39 +179,13 @@ class ComposeAnalyzer:
             raise AnalysisExecutionError("INVALID_ANALYSIS_OUTPUT", stage) from exc
 
     def analyze(self, video: Path, pipeline: str) -> AnalysisResult:
-        analysis_id = self._extract_aus(video)
         try:
-            stage = "analyze"
-            features = self._kedro(analysis_id, stage)
-
-            # 共有ディレクトリには過去の結果もあるため、直前に保存した特徴量の版を指定する。
-            stage = "json_response"
-            response_manifest = self._kedro(
-                analysis_id,
-                stage,
-                params={
-                    "json_response": {
-                        "analysis_id": analysis_id,
-                        "expected_movie_name": video.name,
-                        "analysis_version": self.version,
-                        "parameter_set_id": self.parameter_set_id,
-                    }
-                },
-                versions={"filtered_integrated_feature": features["version"]},
-            )
-            response = AnalysisResponse.model_validate_json(
-                self._output_path(response_manifest, stage).read_text(encoding="utf-8")
-            )
-            if response.analysis_id != analysis_id:
-                raise AnalysisExecutionError("ANALYSIS_ID_MISMATCH", stage)
-            if response.result is None or not response.result.features:
-                raise ValueError("JSON response contains no feature diagnostics")
-            if (response.metadata.pipeline != "analyze"
-                    or response.metadata.analysis_version != self.version
-                    or response.metadata.parameter_set_id != self.parameter_set_id):
-                raise ValueError("JSON response metadata does not match the request")
-            return response.result
+            values = self.extract_all(video)
+            labels = load_selection()
+            if not labels.keys() <= values.keys():
+                raise ValueError("Selected features are missing from the analysis")
+            return selected_result(values, labels)
         except AnalysisExecutionError:
             raise
         except Exception as exc:
-            raise AnalysisExecutionError("INVALID_ANALYSIS_OUTPUT", stage) from exc
+            raise AnalysisExecutionError("INVALID_ANALYSIS_OUTPUT", "json_response") from exc
