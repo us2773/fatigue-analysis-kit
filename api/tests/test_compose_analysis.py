@@ -1,13 +1,19 @@
 import json
 import subprocess
+import sqlite3
+from contextlib import closing
 from pathlib import Path
 from uuid import uuid4
 
+import pyarrow as pa
+import pyarrow.parquet as parquet
 import pytest
+import yaml
 from fastapi.testclient import TestClient
 
 from fatigue_analysis_api.app import Settings, create_app
 from fatigue_analysis_api.compose_analysis import AnalysisExecutionError, ComposeAnalyzer
+from fatigue_analysis_api.measurements import MeasurementStore
 from fatigue_analysis_api.models import AnalysisResponse, AnalysisResult, Feature, Metadata
 
 
@@ -81,6 +87,53 @@ def test_unrelated_results_never_become_success(adapter, monkeypatch, wrong_movi
         adapter.analyze(Path(f"{uuid4().hex}.mp4"), "daily")
     if wrong_movie:
         assert len(calls) == 1
+
+
+def test_v2_queries_adopted_features_and_reselects_without_reanalysis(adapter, monkeypatch, tmp_path):
+    feature_map = tmp_path / "selection.yaml"
+    def select_features(*ids):
+        feature_map.write_text(yaml.safe_dump({"selected_features": [
+            {"id": key, "label": key, "tired_dir": "up"} for key in ids
+        ]}), encoding="utf-8")
+    select_features("AU04_trend_mean", "AU02_trend_mean")
+    monkeypatch.setenv("FF_SELECTED_FEATURES_MAP", str(feature_map))
+    monkeypatch.setattr(adapter, "_extract_aus", lambda video: video.stem)
+    def extract(analysis_id, stage):
+        assert stage == "extract_all_features"
+        manifest = {"pipeline": stage, "dataset": "integrated_feature",
+                    "filepath": "data/all.parquet", "version": analysis_id}
+        path = adapter._output_path(manifest, stage)
+        path.parent.mkdir(parents=True)
+        table = pa.table({"AU02_trend_mean": [2.0], "AU04_trend_mean": [4.0],
+                          "AU01_peakfreq": [0.0], "AU25_trend_var": [float("nan")],
+                          "movie": [analysis_id]})
+        table = table.replace_schema_metadata({b"pandas": b'{"index_columns":["movie"]}'})
+        parquet.write_table(table, path)
+        return manifest
+    monkeypatch.setattr(adapter, "_kedro", extract)
+    class AcceptVideo:
+        def validate(self, video):
+            pass
+    store = MeasurementStore(adapter.data_dir, "real")
+    store.register_user("user", "Test")
+    with TestClient(create_app(Settings(adapter.data_dir), analyzer=adapter, validator=AcceptVideo())) as client:
+        result = client.post("/v2/analyses", params={
+            "pipeline": "daily", "user_id": "user", "captured_at": "2026-12-05T00:00:00Z",
+        }, content=b"synthetic", headers={"Content-Type": "video/mp4"})
+    assert result.status_code == 200, result.text
+    body = result.json()
+    assert body["status"] == "succeeded"
+    assert [(f["id"], f["value"]) for f in body["result"]["features"]] == [
+        ("AU04_trend_mean", 4.0), ("AU02_trend_mean", 2.0)]
+    mid = body["measurement"]["measurement_id"]
+    with closing(sqlite3.connect(store.path)) as db:
+        assert dict(db.execute("SELECT feature_id, feature_value FROM measurement_features "
+                               "WHERE measurement_id = ?", (mid,))) == {
+            "AU02_trend_mean": 2.0, "AU04_trend_mean": 4.0,
+            "AU01_peakfreq": 0.0, "AU25_trend_var": None,
+        }
+    select_features("AU01_peakfreq")
+    assert store.get_measurement("user", mid).features == {"AU01_peakfreq": 0.0}
 
 
 @pytest.mark.parametrize("stopped", [True, False])

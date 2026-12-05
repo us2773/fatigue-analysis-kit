@@ -11,6 +11,8 @@ dependencies = [
     "fastapi>=0.115,<1",
     "pydantic>=2,<3",
     "SQLAlchemy>=2.0,<3",
+    "PyYAML>=6,<7",
+    "pyarrow>=14",
     "uvicorn>=0.30,<1",
 ]
 
