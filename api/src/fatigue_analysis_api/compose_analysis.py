@@ -51,7 +51,7 @@ class ComposeAnalyzer:
             base = host_project_dir.rstrip("/\\").replace("\\", "/")
             self.child_env.update({
                 "STACK_DATA_DIR": base + "/data", "STACK_SCRIPTS_DIR": base + "/scripts",
-                "STACK_SELECTION_DIR": base + "/fatigued-face-space/src/fatigued_face_space/common",
+                "STACK_SELECTION_DIR": base + "/api/config",
                 "STACK_CONF_DIR": base + "/fatigued-face-space/conf",
                 "STACK_LOGGING_CONFIG": base + "/container-logging.yml",
             })

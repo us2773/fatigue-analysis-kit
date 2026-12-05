@@ -47,8 +47,7 @@ SCHEMA_VERSION = 2
 def load_selection() -> dict[str, str]:
     """Read the adopted map once per operation, preserving its presentation order."""
     root = Path(os.environ.get("FF_API_PROJECT_DIR", Path(__file__).resolve().parents[3]))
-    default_path = (root / "fatigued-face-space" / "src"
-                    / "fatigued_face_space" / "common" / "selected_features_map.yaml")
+    default_path = root / "api" / "config" / "selected_features_map.yaml"
     path = Path(os.environ.get("FF_SELECTED_FEATURES_MAP", default_path))
     with path.open(encoding="utf-8") as stream:
         entries = yaml.safe_load(stream)["selected_features"]

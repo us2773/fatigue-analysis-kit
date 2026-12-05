@@ -12,4 +12,4 @@ services:
       - "${FF_API_HOST:-127.0.0.1}:8000:8000"
     volumes:
       - ./data:/data
-      - ./fatigued-face-space/src/fatigued_face_space/common:/selection:ro
+      - ./api/config:/selection:ro

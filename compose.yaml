@@ -22,6 +22,6 @@ services:
     volumes:
       - ${STACK_DATA_DIR:-./data}:/app/data
       - ${STACK_SCRIPTS_DIR:-./scripts}:/scripts:ro
-      - ${STACK_SELECTION_DIR:-./fatigued-face-space/src/fatigued_face_space/common}:/selection:ro
+      - ${STACK_SELECTION_DIR:-./api/config}:/selection:ro
       - ${STACK_CONF_DIR:-./fatigued-face-space/conf}:/app/conf:ro
       - ${STACK_LOGGING_CONFIG:-./container-logging.yml}:/app/container-logging.yml:ro
