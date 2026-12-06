@@ -12,6 +12,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.requests import ClientDisconnect
 
+from .comparison_routes import comparison_router
 from .analysis import Analyzer, SampleAnalyzer
 from .analysis_request import parse_analysis_query, validate_upload_headers
 from .compose_analysis import AnalysisExecutionError, ComposeAnalyzer
@@ -95,6 +96,7 @@ def create_app(
     busy = asyncio.Lock()
     app = FastAPI(title="Fatigue analysis API", version="0.1.0")
     v2_router = APIRouter(prefix="/v2")
+    app.include_router(comparison_router(measurements))
 
     @app.get("/health")
     async def health():
