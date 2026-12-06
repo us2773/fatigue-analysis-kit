@@ -229,7 +229,6 @@ HTTP 500 / `ANALYSIS_FAILED` で `error.stage=au_extraction` の場合は、`dat
 - 工程別ログと出力マニフェストは`data/02_intermediate/api_runs/`にあります。
 - `FF_API_STAGE_TIMEOUT`は1工程あたりの上限秒数（既定600）です。超過時はそのリクエスト固有名のコンテナを停止・除去します。停止を確認できなければ入力を残し、次の受付を拒否します。`ANALYSIS_STOP_UNCONFIRMED`の際は残存コンテナを確認してから復旧してください。
 - `FF_API_ANALYSIS_VERSION`・`FF_API_PARAMETER_SET_ID`はサーバ管理の版・設定IDです。未指定時はnullを返し、仮の版を実際の構成と偽って付けません。
-- ComposeではAPIがホストの `api/config/selected_features_map.yaml` を読みます。このファイルは Git で追跡しないため、新しい環境では実験結果を個別に配置してください。選定の更新は次の分析・取得から反映されます。APIを直接起動する場合、必要に応じて `FF_SELECTED_FEATURES_MAP` で同じファイルの絶対パスを指定できます。
 
 `app.py`が通信、`storage.py`が受信ファイルの保存、`video.py`が動画確認、`analysis.py`が分析アダプター、
 `models.py`がレスポンスの型を担当します。
@@ -250,3 +249,4 @@ python -m pytest api/tests -q
 動画の保存、容量上限、エラー応答、パラメータ上書きの拒否、同時依頼の拒否、部分成功を確認します。
 ffmpegとffprobeがある環境では、単色の人工動画を一時生成して、動画確認までの結合テストも行います。
 研究データ・撮影動画・個人情報をテスト用ファイルとしてコミットする必要はありません。
+`n比較取得APIと選定バージョンの仕様は [COMPARISONS.md](COMPARISONS.md) を参照してください。
