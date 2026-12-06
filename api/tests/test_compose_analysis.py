@@ -27,10 +27,12 @@ def adapter(tmp_path):
 
 def fake_services(adapter, monkeypatch, *, wrong_movie=False, wrong_id=False):
     calls = []
-    feature_map = adapter.project_dir / "selection.yaml"
+    feature_map = adapter.project_dir / "api/config/selected_features_map/261101_test/selected_features_map.yaml"
+    feature_map.parent.mkdir(parents=True, exist_ok=True)
     feature_map.write_text(yaml.safe_dump({"selected_features": [
         {"id": "feature", "label": "feature", "tired_dir": "up"}]}), encoding="utf-8")
-    monkeypatch.setenv("FF_SELECTED_FEATURES_MAP", str(feature_map))
+    monkeypatch.setenv("FF_API_PROJECT_DIR", str(feature_map.parents[4]))
+    monkeypatch.setenv("FF_SELECTED_FEATURES_VERSION", "261101_test")
     def execute(analysis_id, stage, service, args):
         calls.append((stage, service, args))
         if service == "openface":
@@ -65,7 +67,7 @@ def test_real_adapter_extracts_all_and_uses_api_selection(adapter, monkeypatch):
 
 def test_real_adapter_rejects_missing_selected_feature(adapter, monkeypatch):
     fake_services(adapter, monkeypatch)
-    selection = Path(os.environ["FF_SELECTED_FEATURES_MAP"])
+    selection = Path(os.environ["FF_API_PROJECT_DIR"]) / "api/config/selected_features_map/261101_test/selected_features_map.yaml"
     selection.write_text(yaml.safe_dump({"selected_features": [
         {"id": "missing", "label": "missing", "tired_dir": "up"}]}), encoding="utf-8")
     with pytest.raises(AnalysisExecutionError, match="INVALID_ANALYSIS_OUTPUT"):
@@ -82,13 +84,15 @@ def test_unrelated_results_never_become_success(adapter, monkeypatch, wrong_movi
 
 
 def test_v2_queries_adopted_features_and_reselects_without_reanalysis(adapter, monkeypatch, tmp_path):
-    feature_map = tmp_path / "selection.yaml"
+    feature_map = tmp_path / "api/config/selected_features_map/261101_test/selected_features_map.yaml"
+    feature_map.parent.mkdir(parents=True, exist_ok=True)
     def select_features(*ids):
         feature_map.write_text(yaml.safe_dump({"selected_features": [
             {"id": key, "label": key, "tired_dir": "up"} for key in ids
         ]}), encoding="utf-8")
     select_features("AU04_trend_mean", "AU02_trend_mean")
-    monkeypatch.setenv("FF_SELECTED_FEATURES_MAP", str(feature_map))
+    monkeypatch.setenv("FF_API_PROJECT_DIR", str(feature_map.parents[4]))
+    monkeypatch.setenv("FF_SELECTED_FEATURES_VERSION", "261101_test")
     monkeypatch.setattr(adapter, "_extract_aus", lambda video: video.stem)
     def extract(analysis_id, stage):
         assert stage == "extract_all_features"
