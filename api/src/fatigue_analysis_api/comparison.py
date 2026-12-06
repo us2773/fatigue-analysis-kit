@@ -1,7 +1,7 @@
 """Pure comparison of two snapshots, independent of storage and identity policy."""
 import math
 from bisect import bisect_left
-from enum import IntEnum
+from enum import IntEnum, StrEnum
 
 from .selection import Selection, load_map
 
@@ -9,6 +9,18 @@ from .selection import Selection, load_map
 class ComparisonMethod(IntEnum):
     PREVIOUS = 0
     BASELINE = 1
+
+
+class FeatureId(StrEnum):
+    AU02_TREND_MEAN = "AU02_trend_mean"
+    AU04_TREND_MEAN = "AU04_trend_mean"
+    AU05_TREND_MEAN = "AU05_trend_mean"
+    AU14_TREND_MEAN = "AU14_trend_mean"
+    AU15_TREND_MEAN = "AU15_trend_mean"
+    AU17_TREND_MEAN = "AU17_trend_mean"
+    AU45_TREND_MEAN = "AU45_trend_mean"
+    AU01_PEAKFREQ = "AU01_peakfreq"
+    AU26_PEAKFREQ = "AU26_peakfreq"
 
 
 def finite(value):

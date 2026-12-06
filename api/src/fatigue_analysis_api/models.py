@@ -91,3 +91,45 @@ class MeasurementHistory(Contract):
 
 class BaselineSelection(Contract):
     measurement_id: str = Field(min_length=1)
+
+
+class ComparedFeature(Contract):
+    id: str
+    label: str
+    reference: FiniteFloat | None
+    target: FiniteFloat | None
+    difference: FiniteFloat | None
+    describe: str | None
+
+
+class ComparisonWarning(Contract):
+    field: Literal["pipeline", "analysis_version", "parameter_set_id"]
+    reason: Literal["unknown", "mismatch"]
+
+
+class ComparisonMetadata(Contract):
+    selection_version: str
+    warnings: list[ComparisonWarning]
+
+
+class ComparisonError(Contract):
+    code: str
+    message: str
+    feature_ids: list[str]
+
+
+class ComparisonResult(Contract):
+    status: Literal["succeeded", "failed"]
+    reference: MeasurementSummary
+    target: MeasurementSummary
+    features: list[ComparedFeature]
+    summary: str | None
+    error: ComparisonError | None
+    metadata: ComparisonMetadata
+
+
+class MeasurementComparisons(Contract):
+    measurement_id: str
+    previous: ComparisonResult | None
+    baseline: ComparisonResult | None
+    advise: str | None

@@ -4,6 +4,7 @@ from fastapi.responses import JSONResponse
 
 from .comparison import ComparisonMethod, compare_measurements
 from .selection import load_map
+from .models import ComparisonResult, MeasurementComparisons
 
 
 def comparison_router(store):
@@ -18,7 +19,7 @@ def comparison_router(store):
         value = store.get_measurement(user_id, mid, selected_ids=ids)
         return value.model_dump(mode="json") if value else None
 
-    @router.get("/comparisons")
+    @router.get("/comparisons", response_model=ComparisonResult)
     def pair(user_id: str, response: Response, reference_id: str, target_id: str,
              method: ComparisonMethod = Query(ComparisonMethod.PREVIOUS)):
         response.headers["Cache-Control"] = "no-store"
@@ -29,7 +30,7 @@ def comparison_router(store):
             return missing()
         return compare_measurements(reference, target, method, selection)
 
-    @router.get("/measurements/{measurement_id}/comparisons")
+    @router.get("/measurements/{measurement_id}/comparisons", response_model=MeasurementComparisons)
     def comparisons(user_id: str, measurement_id: str, response: Response):
         response.headers["Cache-Control"] = "no-store"
         selection = load_map()

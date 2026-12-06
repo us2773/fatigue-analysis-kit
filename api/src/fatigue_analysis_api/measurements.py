@@ -1,6 +1,7 @@
 """SQLite storage for users, measurement results and baseline selections."""
 
 import argparse
+import math
 import os
 import sqlite3
 from contextlib import closing, contextmanager
@@ -218,6 +219,10 @@ class MeasurementStore:
         metadata: Metadata,
         selected_ids: list[str],
     ) -> dict[str, float | None]:
+        if any(not isinstance(key, str) or not key.strip() or
+               (value is not None and (type(value) not in (int, float) or not math.isfinite(value)))
+               for key, value in values.items()):
+            raise ValueError("Feature values must be finite numbers or None")
         # 履歴は日時文字列で並べるため、時差と小数秒の桁数をそろえる。
         captured_at = measurement.captured_at.astimezone(UTC).isoformat(timespec="microseconds")
         with self._session() as session:

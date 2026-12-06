@@ -1,4 +1,3 @@
-import copy
 import json
 from pathlib import Path
 
@@ -50,6 +49,26 @@ def test_metadata_and_identity_are_independent(selection):
     assert result["metadata"]["warnings"] == [dict(field="pipeline", reason="mismatch"),
                                                dict(field="parameter_set_id", reason="unknown")]
     assert compare_measurements(ref, ref, 0, selection)["metadata"]["warnings"] == []
+
+
+def test_threshold_equalities_and_overflow():
+    selection = Selection(version="261206_test", selected_features=[dict(
+        id="x", label="x", tired_dir="down", description="下がっています。",
+        unchanged=.01, thresholds=[.1,.5], degrees=["少し", "", "かなり"])])
+    assert describe_feature("x", 0., -.01, 0, selection) is None
+    assert describe_feature("x", 0., -.1, 0, selection) == "前回より、少し下がっています。"
+    assert describe_feature("x", 0., -.5, 0, selection) == "前回より、下がっています。"
+    assert describe_feature("x", 0., -1., 0, selection) == "前回より、かなり下がっています。"
+
+
+def test_failed_comparison_keeps_good_difference_but_no_descriptions(selection):
+    selection = Selection(version="261206_test", selected_features=[
+        selection.selected_features[0], dict(id="bad", label="bad", tired_dir="up")])
+    result = compare_measurements(snapshot(1), snapshot(2), 0, selection)
+    assert result["status"] == "failed"
+    assert result["features"][0]["difference"] == 1
+    assert all(f["describe"] is None for f in result["features"])
+    assert result["error"]["feature_ids"] == ["bad"]
 
 
 def test_all_shipped_maps_are_valid():
