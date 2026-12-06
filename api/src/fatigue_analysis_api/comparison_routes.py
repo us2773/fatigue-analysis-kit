@@ -1,4 +1,6 @@
 """Identity checks and measurement selection belong to the HTTP caller."""
+from datetime import datetime
+
 from fastapi import APIRouter, Query, Response
 from fastapi.responses import JSONResponse
 
@@ -40,7 +42,7 @@ def comparison_router(store):
             return missing()
         history = store.history(user_id)
         # Strictly earlier capture time; ties use the history's stable ID order.
-        target_time = store.get_measurement(user_id, measurement_id, selected_ids=ids).captured_at
+        target_time = datetime.fromisoformat(target["captured_at"].replace("Z", "+00:00"))
         previous_id = next((m.measurement_id for m in history.measurements
                             if m.captured_at < target_time), None)
         result = dict(measurement_id=measurement_id, previous=None, baseline=None, advise=None)
