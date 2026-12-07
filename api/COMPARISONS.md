@@ -25,7 +25,7 @@ metadataには `selection_version` と `warnings` を必ず返す。pipeline、p
 
 選定を変えると過去測定の読み出し結果も変わる。実分析では全特徴量を保存する従来設計を維持し、成功判定はその時点の選定対象に基づく。サンプル分析は既存どおり1特徴量の合成結果なので、9特徴量の比較には不足しfailedになる。
 
-各項目のdescriptionが説明、unchangedが不変の上限（絶対差以下）。初期値は0。thresholdsは程度の昇順上限で、等号は小さい側、最大値超過は最後のdegreesに対応する。degreesの数はthresholdsより1つ多くする。初期閾値は0.01/0.1/0.5、すべての程度文言は空文字。previous/baselineの文頭もYAMLで変更できる。
+各項目のdescriptionが説明、unchangedが不変の上限（絶対差以下）。初期値は0。thresholdsは程度の昇順上限で、等号は小さい側、最大値超過は最後のdegreesに対応する。degreesの数はthresholdsより1つ多くする。現行9特徴量マップの閾値は0.01/0.1/0.5。程度文言は順に「少しだけ」「空文字」「かなり」、最大値超過も「かなり」。不変・逆方向は説明なし。実験用の暫定設定であり、特徴量ごとにYAMLから変更する。previous/baselineの文頭もYAMLで変更できる。
 
 ## 検証
 

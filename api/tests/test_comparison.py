@@ -99,6 +99,21 @@ def test_all_shipped_maps_are_valid():
         assert load_map(directory.name).selected_features
 
 
+@pytest.mark.parametrize("difference,degree", [
+    (.001, "少しだけ"), (.01, "少しだけ"), (.010001, ""),
+    (.1, ""), (.100001, "かなり"), (.5, "かなり"), (.500001, "かなり"),
+])
+@pytest.mark.parametrize("method,prefix", [(0, "前回より"), (1, "普段と比べて")])
+def test_experiment_degrees_for_current_map(difference, degree, method, prefix):
+    selection = load_map("261206_ddi")
+    for rule in selection.selected_features:
+        target = -difference if rule.tired_dir == "down" else difference
+        assert describe_feature(rule.id, 0, target, method, selection) == (
+            f"{prefix}、{degree}{rule.description}")
+        assert describe_feature(rule.id, 0, 0, method, selection) is None
+        assert describe_feature(rule.id, 0, -target, method, selection) is None
+
+
 @pytest.mark.parametrize("version", ["../bad", "C:/bad", "261206_../bad"])
 def test_version_is_not_a_path(version):
     with pytest.raises(ValueError):

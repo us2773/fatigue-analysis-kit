@@ -11,10 +11,10 @@ selected_features:
   - 0.1
   - 0.5
   degrees:
+  - 少しだけ
   - ''
-  - ''
-  - ''
-  - ''
+  - かなり
+  - かなり
 - id: AU04_trend_mean
   label: AU04 トレンド平均
   tired_dir: up
@@ -25,10 +25,10 @@ selected_features:
   - 0.1
   - 0.5
   degrees:
+  - 少しだけ
   - ''
-  - ''
-  - ''
-  - ''
+  - かなり
+  - かなり
 - id: AU05_trend_mean
   label: AU05 トレンド平均
   tired_dir: down
@@ -39,10 +39,10 @@ selected_features:
   - 0.1
   - 0.5
   degrees:
+  - 少しだけ
   - ''
-  - ''
-  - ''
-  - ''
+  - かなり
+  - かなり
 - id: AU14_trend_mean
   label: AU14 トレンド平均
   tired_dir: up
@@ -53,10 +53,10 @@ selected_features:
   - 0.1
   - 0.5
   degrees:
+  - 少しだけ
   - ''
-  - ''
-  - ''
-  - ''
+  - かなり
+  - かなり
 - id: AU15_trend_mean
   label: AU15 トレンド平均
   tired_dir: up
@@ -67,10 +67,10 @@ selected_features:
   - 0.1
   - 0.5
   degrees:
+  - 少しだけ
   - ''
-  - ''
-  - ''
-  - ''
+  - かなり
+  - かなり
 - id: AU17_trend_mean
   label: AU17 トレンド平均
   tired_dir: up
@@ -81,10 +81,10 @@ selected_features:
   - 0.1
   - 0.5
   degrees:
+  - 少しだけ
   - ''
-  - ''
-  - ''
-  - ''
+  - かなり
+  - かなり
 - id: AU45_trend_mean
   label: AU45 トレンド平均
   tired_dir: up
@@ -95,10 +95,10 @@ selected_features:
   - 0.1
   - 0.5
   degrees:
+  - 少しだけ
   - ''
-  - ''
-  - ''
-  - ''
+  - かなり
+  - かなり
 - id: AU01_peakfreq
   label: AU01 ピーク頻度
   tired_dir: up
@@ -109,10 +109,10 @@ selected_features:
   - 0.1
   - 0.5
   degrees:
+  - 少しだけ
   - ''
-  - ''
-  - ''
-  - ''
+  - かなり
+  - かなり
 - id: AU26_peakfreq
   label: AU26 ピーク頻度
   tired_dir: up
@@ -123,7 +123,7 @@ selected_features:
   - 0.1
   - 0.5
   degrees:
+  - 少しだけ
   - ''
-  - ''
-  - ''
-  - ''
+  - かなり
+  - かなり
