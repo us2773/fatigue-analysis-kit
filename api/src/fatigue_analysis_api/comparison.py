@@ -73,6 +73,9 @@ def compare_measurements(reference: dict, target: dict, method: int,
     for field in ("pipeline", "analysis_version", "parameter_set_id"):
         ref = reference.get("metadata", {}).get(field)
         val = target.get("metadata", {}).get(field)
+        # Optional legacy version: only compare it when both measurements specify it.
+        if field == "analysis_version" and (not ref or not val):
+            continue
         reason = "unknown" if not ref or not val else "mismatch" if ref != val else None
         if reason:
             warnings.append(dict(field=field, reason=reason))

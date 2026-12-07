@@ -51,6 +51,28 @@ def test_metadata_and_identity_are_independent(selection):
     assert compare_measurements(ref, ref, 0, selection)["metadata"]["warnings"] == []
 
 
+@pytest.mark.parametrize("ref_version,target_version", [
+    (None, None), (None, "v1"), ("v1", None), ("", "v1"), ("v1", ""),
+    ("v1", "v1"), ("v1", "v2"),
+])
+def test_optional_analysis_version_warnings(selection, ref_version, target_version):
+    ref, target = snapshot(1), snapshot(2)
+    ref["metadata"]["analysis_version"] = ref_version
+    target["metadata"]["analysis_version"] = target_version
+    expected = ([dict(field="analysis_version", reason="mismatch")]
+                if ref_version and target_version and ref_version != target_version else [])
+    assert compare_measurements(ref, target, 0, selection)["metadata"]["warnings"] == expected
+
+
+def test_missing_metadata_retains_required_condition_warnings(selection):
+    ref, target = snapshot(1), snapshot(2)
+    ref.pop("metadata")
+    assert compare_measurements(ref, target, 0, selection)["metadata"]["warnings"] == [
+        dict(field="pipeline", reason="unknown"),
+        dict(field="parameter_set_id", reason="unknown"),
+    ]
+
+
 def test_threshold_equalities_and_overflow():
     selection = Selection(version="261206_test", selected_features=[dict(
         id="x", label="x", tired_dir="down", description="下がっています。",
@@ -101,6 +123,10 @@ def test_comparison_api_scopes_and_selects(tmp_path):
         assert body['baseline']['reference']['measurement_id'] == 'a'
         assert len(body['previous']['features']) == len(selection.labels)
         assert body['advise'] is None
+        assert body['previous']['metadata']['warnings'] == [
+            dict(field="pipeline", reason="unknown"),
+            dict(field="parameter_set_id", reason="unknown"),
+        ]
         assert client.get('/v2/users/u/measurements/a/comparisons').json()['previous'] is None
         assert client.get('/v2/users/u/comparisons?reference_id=x&target_id=c').status_code == 404
         assert client.get('/v2/users/u/comparisons?reference_id=a&target_id=c&method=7').status_code == 422
