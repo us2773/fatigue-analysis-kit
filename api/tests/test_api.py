@@ -56,11 +56,11 @@ def test_repeated_uploads_have_distinct_names(client, tmp_path):
     assert len(list((tmp_path / "01_raw/processed_movie").glob("*.mp4"))) == 2
 
 
-@pytest.mark.parametrize("pipeline", ["other", "daily&pipeline=other", "daily&parameters=changed"])
+@pytest.mark.parametrize("pipeline", ["daily&pipeline=other", "daily&parameters=changed"])
 def test_pipeline_allowlist_prevents_overrides(client, tmp_path, pipeline):
     response = send(client, pipeline=pipeline)
     assert response.status_code == 400
-    assert response.json()["error"]["code"] == "INVALID_PIPELINE"
+    assert response.json()["error"]["code"] == "INVALID_ANALYSIS_REQUEST"
     assert not (tmp_path / "01_raw/movie").exists()
 
 
@@ -205,14 +205,16 @@ def send_v2(client, user_id="a", captured_at="2026-12-03T09:00:00+09:00"):
 
 
 def test_v2_saves_measurements_in_capture_order_and_scopes_the_baseline(tmp_path, monkeypatch):
-    feature_map = tmp_path / "selection.yaml"
+    feature_map = tmp_path / "api/config/selected_features_map/261101_test/selected_features_map.yaml"
+    feature_map.parent.mkdir(parents=True, exist_ok=True)
     feature_map.write_text(
         "selected_features:\n"
         "  - {id: AU02_trend_mean, label: AU02, tired_dir: up}\n"
         "  - {id: AU04_trend_mean, label: AU04, tired_dir: up}\n",
         encoding="utf-8",
     )
-    monkeypatch.setenv("FF_SELECTED_FEATURES_MAP", str(feature_map))
+    monkeypatch.setenv("FF_API_PROJECT_DIR", str(feature_map.parents[4]))
+    monkeypatch.setenv("FF_SELECTED_FEATURES_VERSION", "261101_test")
     settings = Settings(tmp_path)
     store = MeasurementStore(tmp_path, "sample")
     store.register_user("a", "利用者A")
@@ -293,3 +295,15 @@ def test_v2_rejects_naive_capture_times_and_unknown_users_before_upload(tmp_path
     assert unknown_user.status_code == 404
     assert unknown_user.json()["error"]["code"] == "USER_NOT_FOUND"
     assert not list(tmp_path.rglob("*.mp4"))
+
+
+def test_legacy_pipeline_does_not_select_execution(client):
+    response = send(client, pipeline="other")
+    assert response.status_code == 200
+    assert response.json()["metadata"]["pipeline"] == "daily"
+
+
+def test_pipeline_query_is_optional(client):
+    response = client.post("/v1/analyses", content=b"synthetic-video", headers={"Content-Type": "video/mp4"})
+    assert response.status_code == 200
+    assert response.json()["metadata"]["pipeline"] == "daily"

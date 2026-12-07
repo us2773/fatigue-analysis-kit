@@ -1,0 +1,129 @@
+previous: 前回より
+baseline: 普段と比べて
+selected_features:
+- id: AU02_trend_mean
+  label: AU02 トレンド平均
+  tired_dir: up
+  description: 眉の外側が上がっています。
+  unchanged: 0
+  thresholds:
+  - 0.01
+  - 0.1
+  - 0.5
+  degrees:
+  - 少しだけ
+  - ''
+  - かなり
+  - かなり
+- id: AU04_trend_mean
+  label: AU04 トレンド平均
+  tired_dir: up
+  description: 眉が下がり、眉間にしわが寄っています。
+  unchanged: 0
+  thresholds:
+  - 0.01
+  - 0.1
+  - 0.5
+  degrees:
+  - 少しだけ
+  - ''
+  - かなり
+  - かなり
+- id: AU05_trend_mean
+  label: AU05 トレンド平均
+  tired_dir: down
+  description: 上まぶたが下がっています。
+  unchanged: 0
+  thresholds:
+  - 0.01
+  - 0.1
+  - 0.5
+  degrees:
+  - 少しだけ
+  - ''
+  - かなり
+  - かなり
+- id: AU14_trend_mean
+  label: AU14 トレンド平均
+  tired_dir: up
+  description: 口角の周りが引き締まっています。
+  unchanged: 0
+  thresholds:
+  - 0.01
+  - 0.1
+  - 0.5
+  degrees:
+  - 少しだけ
+  - ''
+  - かなり
+  - かなり
+- id: AU15_trend_mean
+  label: AU15 トレンド平均
+  tired_dir: up
+  description: 口角が下がっています。
+  unchanged: 0
+  thresholds:
+  - 0.01
+  - 0.1
+  - 0.5
+  degrees:
+  - 少しだけ
+  - ''
+  - かなり
+  - かなり
+- id: AU17_trend_mean
+  label: AU17 トレンド平均
+  tired_dir: up
+  description: あご先や下唇が押し上げられています。
+  unchanged: 0
+  thresholds:
+  - 0.01
+  - 0.1
+  - 0.5
+  degrees:
+  - 少しだけ
+  - ''
+  - かなり
+  - かなり
+- id: AU45_trend_mean
+  label: AU45 トレンド平均
+  tired_dir: up
+  description: 目が開いていません。
+  unchanged: 0
+  thresholds:
+  - 0.01
+  - 0.1
+  - 0.5
+  degrees:
+  - 少しだけ
+  - ''
+  - かなり
+  - かなり
+- id: AU01_peakfreq
+  label: AU01 ピーク頻度
+  tired_dir: up
+  description: 眉の内側を短く上げる動きが多く見られます。
+  unchanged: 0
+  thresholds:
+  - 0.01
+  - 0.1
+  - 0.5
+  degrees:
+  - 少しだけ
+  - ''
+  - かなり
+  - かなり
+- id: AU26_peakfreq
+  label: AU26 ピーク頻度
+  tired_dir: up
+  description: 口を一瞬開ける動きが多く見られます。
+  unchanged: 0
+  thresholds:
+  - 0.01
+  - 0.1
+  - 0.5
+  degrees:
+  - 少しだけ
+  - ''
+  - かなり
+  - かなり

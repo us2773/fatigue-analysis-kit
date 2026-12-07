@@ -1,6 +1,7 @@
 """SQLite storage for users, measurement results and baseline selections."""
 
 import argparse
+import math
 import os
 import sqlite3
 from contextlib import closing, contextmanager
@@ -9,7 +10,7 @@ from pathlib import Path
 from threading import Lock
 from uuid import uuid4
 
-import yaml
+from .selection import load_map
 from sqlalchemy import (
     URL,
     Column,
@@ -45,19 +46,7 @@ SCHEMA_VERSION = 2
 
 
 def load_selection() -> dict[str, str]:
-    """Read the adopted map once per operation, preserving its presentation order."""
-    root = Path(os.environ.get("FF_API_PROJECT_DIR", Path(__file__).resolve().parents[3]))
-    default_path = (root / "fatigued-face-space" / "src"
-                    / "fatigued_face_space" / "common" / "selected_features_map.yaml")
-    path = Path(os.environ.get("FF_SELECTED_FEATURES_MAP", default_path))
-    with path.open(encoding="utf-8") as stream:
-        entries = yaml.safe_load(stream)["selected_features"]
-    labels = {entry["id"]: entry["label"] for entry in entries}
-    if not labels or len(labels) != len(entries) or not all(
-        isinstance(text, str) and text.strip() for pair in labels.items() for text in pair
-    ):
-        raise ValueError("Invalid selected feature IDs or labels")
-    return labels
+    return load_map().labels
 
 
 def selected_result(values: dict[str, float | None], labels: dict[str, str]) -> AnalysisResult:
@@ -230,6 +219,10 @@ class MeasurementStore:
         metadata: Metadata,
         selected_ids: list[str],
     ) -> dict[str, float | None]:
+        if any(not isinstance(key, str) or not key.strip() or
+               (value is not None and (type(value) not in (int, float) or not math.isfinite(value)))
+               for key, value in values.items()):
+            raise ValueError("Feature values must be finite numbers or None")
         # 履歴は日時文字列で並べるため、時差と小数秒の桁数をそろえる。
         captured_at = measurement.captured_at.astimezone(UTC).isoformat(timespec="microseconds")
         with self._session() as session:
@@ -262,7 +255,7 @@ class MeasurementStore:
         values = dict(rows.all())
         return {key: values.get(key) for key in selected_ids}
 
-    def get_measurement(self, user_id: str, measurement_id: str) -> MeasurementSnapshot | None:
+    def get_measurement(self, user_id: str, measurement_id: str, *, selected_ids=None) -> MeasurementSnapshot | None:
         with self._session() as session:
             row = session.scalar(
                 select(Measurement).where(
@@ -275,7 +268,7 @@ class MeasurementStore:
                 measurement_id=row.measurement_id,
                 user_id=row.user_id,
                 captured_at=row.captured_at,
-                features=self._selected_values(session, measurement_id, list(load_selection())),
+                features=self._selected_values(session, measurement_id, list(load_selection()) if selected_ids is None else selected_ids),
                 metadata=Metadata(
                     pipeline=row.pipeline,
                     analysis_version=row.analysis_version,
