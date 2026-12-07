@@ -229,7 +229,7 @@ HTTP 500 / `ANALYSIS_FAILED` で `error.stage=au_extraction` の場合は、`dat
 - 現行のOpenFaceスクリプトとの整合性のため、環境の入力・一時・AU結果ディレクトリは共通の標準パスを使います。AUモデルは採用環境の`openface.au_model`を使います。
 - 工程別ログと出力マニフェストは`data/02_intermediate/api_runs/`にあります。
 - `FF_API_STAGE_TIMEOUT`は1工程あたりの上限秒数（既定600）です。超過時はそのリクエスト固有名のコンテナを停止・除去します。停止を確認できなければ入力を残し、次の受付を拒否します。`ANALYSIS_STOP_UNCONFIRMED`の際は残存コンテナを確認してから復旧してください。
-- `parameter_set_id` はKedroに渡した `FF_API_ENV` を保存・返却します。`FF_API_PARAMETER_SET_ID` は使用しません。`analysis_version` は引き続き `FF_API_ANALYSIS_VERSION`（未指定時null）です。過去レコードは補正しません。
+- `parameter_set_id` はKedroに渡した `FF_API_ENV` を保存・返却します。`FF_API_PARAMETER_SET_ID` は使用しません。`analysis_version` は引き続き `FF_API_ANALYSIS_VERSION`（未指定時null）です。過去レコードを現在の設定で自動補正することはありません。実行マニフェストで裏付けられる場合のみ個別に補正します。比較時の `analysis_version` 欠損警告は出さず、両測定で指定済みの値が異なる場合だけ警告します。
 - 実分析は `FF_API_PIPELINE` が必須です。Pipelineを更新する場合も、最終出力が版付きの `integrated_feature` である契約を維持してください。サンプルモードは従来どおり `daily` です。
 
 `app.py`が通信、`storage.py`が受信ファイルの保存、`video.py`が動画確認、`analysis.py`が分析アダプター、

@@ -15,7 +15,7 @@
 
 不変・逆方向も省略せずdescribeをnullにする。欠損・非数値・非有限値・差のオーバーフローが1件でもあれば、その比較はfailed。値と算出可能な差は残すが全describeをnullにし、errorのfeature_idsで問題を示す。前回と基準は独立に判定する。正常ならsucceeded、errorはnull。summaryは要約用の枠で、当面null。比較処理の失敗はHTTP 200の比較結果に記載する。
 
-metadataには `selection_version` と `warnings` を必ず返す。pipeline、analysis_version、parameter_set_idについて、未設定ならunknown、異なる値ならmismatchをfield/reasonの組で返す。警告なしは空配列。警告だけでは比較を失敗させない。
+metadataには `selection_version` と `warnings` を必ず返す。pipeline、parameter_set_idについて、未設定ならunknown、異なる値ならmismatchをfield/reasonの組で返す。analysis_versionは両測定に値があり異なる場合だけmismatchを返し、片方または両方が未設定でも警告しない。警告なしは空配列。警告だけでは比較を失敗させない。
 
 ## システム側の選定設定
 
