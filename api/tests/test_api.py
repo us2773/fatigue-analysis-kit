@@ -56,11 +56,11 @@ def test_repeated_uploads_have_distinct_names(client, tmp_path):
     assert len(list((tmp_path / "01_raw/processed_movie").glob("*.mp4"))) == 2
 
 
-@pytest.mark.parametrize("pipeline", ["other", "daily&pipeline=other", "daily&parameters=changed"])
+@pytest.mark.parametrize("pipeline", ["daily&pipeline=other", "daily&parameters=changed"])
 def test_pipeline_allowlist_prevents_overrides(client, tmp_path, pipeline):
     response = send(client, pipeline=pipeline)
     assert response.status_code == 400
-    assert response.json()["error"]["code"] == "INVALID_PIPELINE"
+    assert response.json()["error"]["code"] == "INVALID_ANALYSIS_REQUEST"
     assert not (tmp_path / "01_raw/movie").exists()
 
 
@@ -295,3 +295,15 @@ def test_v2_rejects_naive_capture_times_and_unknown_users_before_upload(tmp_path
     assert unknown_user.status_code == 404
     assert unknown_user.json()["error"]["code"] == "USER_NOT_FOUND"
     assert not list(tmp_path.rglob("*.mp4"))
+
+
+def test_legacy_pipeline_does_not_select_execution(client):
+    response = send(client, pipeline="other")
+    assert response.status_code == 200
+    assert response.json()["metadata"]["pipeline"] == "daily"
+
+
+def test_pipeline_query_is_optional(client):
+    response = client.post("/v1/analyses", content=b"synthetic-video", headers={"Content-Type": "video/mp4"})
+    assert response.status_code == 200
+    assert response.json()["metadata"]["pipeline"] == "daily"

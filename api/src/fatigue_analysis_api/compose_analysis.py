@@ -3,6 +3,7 @@
 import json
 import math
 import os
+import re
 import subprocess
 from pathlib import Path, PurePosixPath
 from uuid import UUID
@@ -23,10 +24,9 @@ class AnalysisExecutionError(Exception):
 
 class ComposeAnalyzer:
     mode = "real"
-    result_pipeline = "analyze"
 
     def __init__(self, project_dir: Path, data_dir: Path, env: str, *,
-                 version: str | None = None, parameter_set_id: str | None = None,
+                 version: str | None = None, pipeline: str = "extract_all_features",
                  timeout: float = 600, compose_project: str = "fatigue-analysis-kit",
                  host_project_dir: str | None = None, openface_user: str | None = None):
         self.project_dir = project_dir.resolve()
@@ -39,7 +39,10 @@ class ComposeAnalyzer:
             raise ValueError("FF_API_PROJECT_DIR must contain compose.yaml")
         self.env = env
         self.version = version
-        self.parameter_set_id = parameter_set_id
+        if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*", pipeline) or pipeline in {"select_movie", "json_response", "analyze"}:
+            raise ValueError("FF_API_PIPELINE must name an all-feature extraction pipeline")
+        self.result_pipeline = pipeline
+        self.parameter_set_id = env
         self.timeout = timeout
         self.openface_user = openface_user
         self.compose = ["docker", "compose", "--project-name", compose_project,
@@ -91,7 +94,7 @@ class ComposeAnalyzer:
 
     def _output_path(self, manifest: dict, stage: str) -> Path:
         expected = {"select_movie": "movie_list", "analyze": "filtered_integrated_feature",
-                    "extract_all_features": "integrated_feature", "json_response": "json_response"}[stage]
+                    "extract_all_features": "integrated_feature", "json_response": "json_response"}.get(stage, "integrated_feature")
         if manifest.get("pipeline") != stage or manifest.get("dataset") != expected:
             raise ValueError("Unexpected pipeline output manifest")
         raw = PurePosixPath(manifest["filepath"])
@@ -155,7 +158,7 @@ class ComposeAnalyzer:
 
     def extract_all(self, video: Path) -> dict[str, float | None]:
         analysis_id = self._extract_aus(video)
-        stage = "extract_all_features"
+        stage = self.result_pipeline
         try:
             manifest = self._kedro(analysis_id, stage)
             table = parquet.read_table(self._output_path(manifest, stage))

@@ -81,7 +81,7 @@ def create_app(
                 project_dir=Path(os.environ.get("FF_API_PROJECT_DIR", ".")),
                 data_dir=settings.data_dir, env=os.environ.get("FF_API_ENV", ""),
                 version=os.environ.get("FF_API_ANALYSIS_VERSION") or None,
-                parameter_set_id=os.environ.get("FF_API_PARAMETER_SET_ID") or None,
+                pipeline=os.environ.get("FF_API_PIPELINE", ""),
                 timeout=float(os.environ.get("FF_API_STAGE_TIMEOUT", "600")),
                 compose_project=os.environ.get("FF_API_COMPOSE_PROJECT", "fatigue-analysis-kit"),
                 host_project_dir=os.environ.get("FF_API_HOST_PROJECT_DIR"),
@@ -92,7 +92,7 @@ def create_app(
     validator = validator or FFprobeValidator(settings.ffprobe)
     store = VideoStore(settings.data_dir, settings.max_upload_bytes)
     measurements = MeasurementStore(settings.data_dir, analyzer.mode)
-    allowed_pipelines = ["daily", "analyze"] if analyzer.mode == "real" else ["daily"]
+    allowed_pipelines = [analyzer.result_pipeline] if analyzer.mode == "real" else ["daily"]
     busy = asyncio.Lock()
     app = FastAPI(title="Fatigue analysis API", version="0.1.0")
     v2_router = APIRouter(prefix="/v2")

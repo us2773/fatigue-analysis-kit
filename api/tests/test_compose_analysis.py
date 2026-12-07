@@ -22,7 +22,7 @@ from fatigue_analysis_api.models import AnalysisResponse, AnalysisResult, Featur
 def adapter(tmp_path):
     (tmp_path / "compose.yaml").write_text("services: {}")
     return ComposeAnalyzer(tmp_path, tmp_path / "data", "adopted-env",
-                           version="test-code", parameter_set_id="test-config")
+                           version="test-code")
 
 
 def fake_services(adapter, monkeypatch, *, wrong_movie=False, wrong_id=False):
@@ -45,7 +45,7 @@ def fake_services(adapter, monkeypatch, *, wrong_movie=False, wrong_id=False):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(json.dumps(["old-movie" if wrong_movie else analysis_id]))
         else:
-            assert stage == "extract_all_features"
+            assert stage == adapter.result_pipeline
             info = {"pipeline": stage, "dataset": "integrated_feature", "filepath": "data/features.parquet", "version": "exact"}
             path = adapter._output_path(info, stage)
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -83,7 +83,8 @@ def test_unrelated_results_never_become_success(adapter, monkeypatch, wrong_movi
         adapter.analyze(Path(f"{uuid4().hex}.mp4"), "daily")
 
 
-def test_v2_queries_adopted_features_and_reselects_without_reanalysis(adapter, monkeypatch, tmp_path):
+@pytest.mark.parametrize("requested", [None, "daily", "untrusted_pipeline"])
+def test_v2_queries_adopted_features_and_reselects_without_reanalysis(adapter, monkeypatch, tmp_path, requested):
     feature_map = tmp_path / "api/config/selected_features_map/261101_test/selected_features_map.yaml"
     feature_map.parent.mkdir(parents=True, exist_ok=True)
     def select_features(*ids):
@@ -113,15 +114,22 @@ def test_v2_queries_adopted_features_and_reselects_without_reanalysis(adapter, m
     store = MeasurementStore(adapter.data_dir, "real")
     store.register_user("user", "Test")
     with TestClient(create_app(Settings(adapter.data_dir), analyzer=adapter, validator=AcceptVideo())) as client:
-        result = client.post("/v2/analyses", params={
-            "pipeline": "daily", "user_id": "user", "captured_at": "2026-12-05T00:00:00Z",
-        }, content=b"synthetic", headers={"Content-Type": "video/mp4"})
+        params = {"user_id": "user", "captured_at": "2026-12-05T00:00:00Z"}
+        if requested is not None:
+            params["pipeline"] = requested
+        result = client.post("/v2/analyses", params=params,
+                             content=b"synthetic", headers={"Content-Type": "video/mp4"})
     assert result.status_code == 200, result.text
     body = result.json()
     assert body["status"] == "succeeded"
     assert [(f["id"], f["value"]) for f in body["result"]["features"]] == [
         ("AU04_trend_mean", 4.0), ("AU02_trend_mean", 2.0)]
     mid = body["measurement"]["measurement_id"]
+    assert body["metadata"]["pipeline"] == "extract_all_features"
+    assert body["metadata"]["parameter_set_id"] == "adopted-env"
+    saved = store.get_measurement("user", mid)
+    assert saved.metadata.pipeline == "extract_all_features"
+    assert saved.metadata.parameter_set_id == "adopted-env"
     with closing(sqlite3.connect(store.path)) as db:
         assert dict(db.execute("SELECT feature_id, feature_value FROM measurement_features "
                                "WHERE measurement_id = ?", (mid,))) == {
@@ -156,7 +164,7 @@ def test_api_to_real_adapter_returns_contract_and_archives_only_its_video(adapte
                              headers={"Content-Type": "video/mp4"})
     assert result.status_code == 200, result.text
     response = result.json()
-    assert response["metadata"]["pipeline"] == "analyze"
+    assert response["metadata"]["pipeline"] == "extract_all_features"
     assert response["result"]["features"][0]["value"] == 2.18
     assert (adapter.data_dir / "01_raw/processed_movie" / f"{response['analysis_id']}.mp4").read_bytes() == b"synthetic"
 
@@ -182,3 +190,18 @@ def test_daemon_host_paths_are_used_for_child_mounts(tmp_path):
     value = ComposeAnalyzer(tmp_path, tmp_path / "data", "env", host_project_dir="C:/research/kit")
     assert value.child_env["STACK_DATA_DIR"] == "C:/research/kit/data"
     assert value.child_env["STACK_CONF_DIR"] == "C:/research/kit/fatigued-face-space/conf"
+
+
+def test_versioned_pipeline_is_forwarded_to_kedro(adapter, monkeypatch):
+    adapter.result_pipeline = "extract_all_features_v2"
+    calls = fake_services(adapter, monkeypatch)
+    adapter.analyze(Path(f"{uuid4().hex}.mp4"), "ignored")
+    args = calls[-1][2]
+    assert args[args.index("--pipeline") + 1] == "extract_all_features_v2"
+    assert args[args.index("--env") + 1] == "adopted-env"
+
+
+@pytest.mark.parametrize("pipeline", ["", "../bad", "select_movie", "json_response", "analyze"])
+def test_invalid_feature_pipeline_is_rejected(adapter, pipeline):
+    with pytest.raises(ValueError, match="FF_API_PIPELINE"):
+        ComposeAnalyzer(adapter.project_dir, adapter.data_dir, "env", pipeline=pipeline)

@@ -16,30 +16,16 @@ def parse_analysis_query(
     v2: bool,
 ) -> tuple[str, MeasurementReference | None]:
     """パイプラインを選び、v2では保存する測定の利用者とUTC撮影日時を確定する。"""
-    pipelines = params.getlist("pipeline")
-    if (
-        (not v2 and set(params) != {"pipeline"})
-        or len(pipelines) != 1
-        or pipelines[0] not in allowed_pipelines
-    ):
-        raise UploadError(
-            "INVALID_PIPELINE",
-            "許可されたpipelineを1つ指定してください。パラメータの上書きはできません。",
-        )
-    pipeline = pipelines[0]
+    # Legacy pipeline is accepted but never selects server execution conditions.
+    permitted = {"pipeline", "user_id", "captured_at"} if v2 else {"pipeline"}
+    if set(params) - permitted or len(params.getlist("pipeline")) > 1:
+        raise UploadError("INVALID_ANALYSIS_REQUEST", "指定できないクエリがあります。")
+    pipeline = allowed_pipelines[0]
     if not v2:
         return pipeline, None
-
-    if (
-        set(params) != {"pipeline", "user_id", "captured_at"}
-        or len(params.getlist("user_id")) != 1
-        or len(params.getlist("captured_at")) != 1
-        or not params["user_id"].strip()
-    ):
-        raise UploadError(
-            "INVALID_ANALYSIS_REQUEST",
-            "pipeline、user_id、captured_atをそれぞれ1つ指定してください。",
-        )
+    if (len(params.getlist("user_id")) != 1 or len(params.getlist("captured_at")) != 1
+            or not params["user_id"].strip()):
+        raise UploadError("INVALID_ANALYSIS_REQUEST", "user_idとcaptured_atをそれぞれ1つ指定してください。")
     try:
         captured_at = datetime.fromisoformat(params["captured_at"])
         if captured_at.utcoffset() is None:
