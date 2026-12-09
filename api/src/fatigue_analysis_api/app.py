@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from uuid import uuid4
 
-from fastapi import APIRouter, FastAPI, Request, Response
+from fastapi import APIRouter, FastAPI, Query, Request, Response
 from fastapi.responses import JSONResponse
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.requests import ClientDisconnect
@@ -32,6 +32,9 @@ from .storage import UploadError, VideoStore
 from .video import FFprobeValidator, VideoValidator
 
 logger = logging.getLogger("fatigue_analysis_api")
+
+SAMPLE_USER_ID = "4f32397f6b1d4634bebe6a952e4cf989"
+SAMPLE_MEASUREMENT_ID = "f4cfb90109784af0b91862b2434ccd30"
 
 
 async def run_adapter(func, *args):
@@ -122,6 +125,28 @@ def create_app(
     def list_users(response: Response):
         response.headers["Cache-Control"] = "no-store"
         return UserDirectory(users=measurements.list_users())
+
+    @v2_router.post("/sample-analyses", response_model=AnalysisResponseV2)
+    async def sample_analysis(delay_seconds: float = Query(default=0, ge=0, le=300)):
+        if analyzer.mode != "real":
+            return resource_error("SAMPLE_REQUIRES_REAL_DB", "実分析用DBを使用するモードで実行してください。", 409)
+        if not measurements.path.is_file():
+            return resource_error("SAMPLE_MEASUREMENT_NOT_FOUND", "サンプル測定が見つかりません。", 404)
+        labels = load_selection()
+        snapshot = await run_adapter(
+            lambda: measurements.get_measurement(SAMPLE_USER_ID, SAMPLE_MEASUREMENT_ID, selected_ids=list(labels))
+        )
+        if snapshot is None:
+            return resource_error("SAMPLE_MEASUREMENT_NOT_FOUND", "サンプル測定が見つかりません。", 404)
+        if any(value is None for value in snapshot.features.values()):
+            return resource_error("SAMPLE_FEATURES_MISSING", "サンプル測定の特徴量が不足しています。", 500)
+        await asyncio.sleep(delay_seconds)
+        response = AnalysisResponseV2(
+            analysis_id=snapshot.measurement_id, status="succeeded",
+            result=selected_result(snapshot.features, labels), metadata=snapshot.metadata,
+            measurement=snapshot.model_dump(include={"measurement_id", "user_id", "captured_at"}),
+        )
+        return JSONResponse(response.model_dump(mode="json"), headers={"X-Analysis-Mode": "sample", "Cache-Control": "no-store"})
 
     @v2_router.post("/users", response_model=UserIdentity, status_code=201)
     def register_user(registration: UserRegistration, response: Response):
