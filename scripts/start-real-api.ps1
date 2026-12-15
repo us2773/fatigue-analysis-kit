@@ -15,9 +15,9 @@ function Invoke-RealApiCompose {
 }
 
 $projectDir = Split-Path -Parent $PSScriptRoot
-$composeFiles = @('-f', 'compose.yaml', '-f', 'compose.api.yaml', '-f', 'compose.real.yaml')
+$composeFiles = @('-f', 'compose.yaml', '-f', 'compose.api.yaml')
 # Compose normally prioritizes exported variables over .env.
-$previousSettings = @(Get-ChildItem Env: | Where-Object { $_.Name -match '^(FF_API_|STACK_)' })
+$previousSettings = @(Get-ChildItem Env: | Where-Object { $_.Name -match '^(FF_API_|STACK_)|^FF_SELECTED_FEATURES_VERSION$' })
 
 Push-Location -LiteralPath $projectDir
 try {
@@ -27,29 +27,39 @@ try {
     foreach ($setting in $previousSettings) {
         Remove-Item -LiteralPath "Env:$($setting.Name)"
     }
+    $baseCompose = Invoke-RealApiCompose @composeFiles config --format json api | Out-String | ConvertFrom-Json
+    $mode = $baseCompose.services.api.environment.FF_API_ANALYSIS_MODE
+    if ($mode -notin @('real', 'sample')) {
+        throw 'Set FF_API_ANALYSIS_MODE to real or sample.'
+    }
+    if ($mode -eq 'real') {
+        $composeFiles += @('-f', 'compose.real.yaml')
+    }
     if ($Config) {
         Invoke-RealApiCompose @composeFiles config api
         return
     }
-    if (-not (Test-Path -LiteralPath 'fatigued-face-space/pyproject.toml' -PathType Leaf)) {
+    if ($mode -eq 'real' -and -not (Test-Path -LiteralPath 'fatigued-face-space/pyproject.toml' -PathType Leaf)) {
         throw 'Initialize the analysis submodule with git submodule update --init --recursive.'
     }
 
     $resolvedCompose = Invoke-RealApiCompose @composeFiles config --format json api | Out-String | ConvertFrom-Json
     $environmentName = $resolvedCompose.services.api.environment.FF_API_ENV
-    if (-not $environmentName -or $environmentName -in '.', '..' -or $environmentName -match '[/\\]' -or
-        -not (Test-Path -LiteralPath (Join-Path 'fatigued-face-space/conf' $environmentName) -PathType Container)) {
+    if ($mode -eq 'real' -and (-not $environmentName -or $environmentName -in '.', '..' -or $environmentName -match '[/\\]' -or
+        -not (Test-Path -LiteralPath (Join-Path 'fatigued-face-space/conf' $environmentName) -PathType Container))) {
         throw 'Set FF_API_ENV in .env to an environment folder in fatigued-face-space/conf.'
     }
 
     New-Item -ItemType Directory -Force -Path 'data/01_raw/movie' | Out-Null
     if ($NoBuild) {
-        Invoke-RealApiCompose @composeFiles up --no-build --pull never -d api
+        Invoke-RealApiCompose @composeFiles up --no-build --pull never api
         return
     }
-    Invoke-RealApiCompose -f compose.yaml build kedro
-    Invoke-RealApiCompose -f compose.yaml pull openface
-    Invoke-RealApiCompose @composeFiles up --build -d api
+    if ($mode -eq 'real') {
+        Invoke-RealApiCompose -f compose.yaml build kedro
+        Invoke-RealApiCompose -f compose.yaml pull openface
+    }
+    Invoke-RealApiCompose @composeFiles up --build api
 }
 finally {
     foreach ($setting in $previousSettings) {

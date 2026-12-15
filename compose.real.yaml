@@ -2,7 +2,6 @@
 services:
   api:
     environment:
-      FF_API_ANALYSIS_MODE: real
       FF_API_ENV: ${FF_API_ENV:?Set the adopted experiment environment}
       FF_API_PROJECT_DIR: /stack
       FF_API_HOST_PROJECT_DIR: ${FF_API_HOST_PROJECT_DIR:?Set the host absolute checkout path}

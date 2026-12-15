@@ -4,6 +4,7 @@ import asyncio
 import logging
 import os
 from dataclasses import dataclass
+from contextlib import asynccontextmanager
 from pathlib import Path
 from uuid import uuid4
 
@@ -16,7 +17,7 @@ from .comparison_routes import comparison_router
 from .analysis import Analyzer, SampleAnalyzer
 from .analysis_request import parse_analysis_query, validate_upload_headers
 from .compose_analysis import AnalysisExecutionError, ComposeAnalyzer
-from .measurements import MeasurementDatabaseError, MeasurementStore, load_selection, selected_result
+from .measurements import MeasurementDatabaseError, MeasurementStore, configured_database, load_selection, selected_result
 from .models import (
     AnalysisError,
     AnalysisResponse,
@@ -31,7 +32,7 @@ from .models import (
 from .storage import UploadError, VideoStore
 from .video import FFprobeValidator, VideoValidator
 
-logger = logging.getLogger("fatigue_analysis_api")
+logger = logging.getLogger("uvicorn.error")
 
 SAMPLE_USER_ID = "4f32397f6b1d4634bebe6a952e4cf989"
 SAMPLE_MEASUREMENT_ID = "f4cfb90109784af0b91862b2434ccd30"
@@ -55,6 +56,8 @@ class Settings:
     data_dir: Path
     max_upload_bytes: int = 256 * 1024 * 1024
     ffprobe: str = "ffprobe"
+    db_purpose: str | None = None
+    db_schema: str | None = None
 
     def __post_init__(self):
         if self.max_upload_bytes <= 0:
@@ -66,6 +69,8 @@ class Settings:
             data_dir=Path(os.environ.get("FF_API_DATA_DIR", "data")).resolve(),
             max_upload_bytes=int(os.environ.get("FF_API_MAX_UPLOAD_BYTES", 256 * 1024 * 1024)),
             ffprobe=os.environ.get("FF_API_FFPROBE", "ffprobe"),
+            db_purpose=os.environ.get("FF_API_DB_PURPOSE", ""),
+            db_schema=os.environ.get("FF_API_DB_SCHEMA", ""),
         )
 
 
@@ -97,7 +102,23 @@ def create_app(
     measurements = MeasurementStore(settings.data_dir, analyzer.mode)
     allowed_pipelines = [analyzer.result_pipeline] if analyzer.mode == "real" else ["daily"]
     busy = asyncio.Lock()
-    app = FastAPI(title="Fatigue analysis API", version="0.1.0")
+    @asynccontextmanager
+    async def lifespan(_app):
+        if settings.db_purpose is not None:
+            path = configured_database(settings.data_dir, analyzer.mode, settings.db_purpose, settings.db_schema or "")
+            measurements.select_existing(path)
+            logger.info("analysis_mode=%s db_purpose=%s db_schema=%s database=%s", analyzer.mode,
+                        settings.db_purpose, settings.db_schema, path.name)
+        yield
+
+    app = FastAPI(title="Fatigue analysis API", version="0.1.0", lifespan=lifespan)
+    @app.middleware("http")
+    async def log_request(request: Request, call_next):
+        response = await call_next(request)
+        route = request.scope.get("route")
+        logger.info("request method=%s route=%s status=%s", request.method,
+                    getattr(route, "path", "unmatched"), response.status_code)
+        return response
     v2_router = APIRouter(prefix="/v2")
     app.include_router(comparison_router(measurements))
 
