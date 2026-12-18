@@ -20,7 +20,8 @@ DBは `data/10_measurements/<用途>/<スキーマ>/` 内に `.sqlite3`、`.sqli
 ファイルの移動は自動実行しません。
 
 空のDBを明示的に新規作成する場合、APIをインストールしたPython環境で以下を実行します。
-既存DBが同じディレクトリにあれば作成を拒否します。
+`--schema` は作成するDBの構造とディレクトリ名を指定します。対応値は `v1`、`v2` で、
+現行APIが利用できるのは `v2` です。既存DBが同じディレクトリにあれば作成を拒否します。
 
 ```powershell
 python -m fatigue_analysis_api.database_admin --data-dir data --purpose sample --schema v2

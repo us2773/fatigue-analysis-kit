@@ -81,3 +81,36 @@ def test_database_creation_requires_explicit_empty_directory(tmp_path):
     database = configured_database(tmp_path, "real", "lab", "v2")
     assert database.exists()
     assert subprocess.run(args, capture_output=True).returncode != 0
+
+
+@pytest.mark.parametrize("version", [1, 2])
+def test_create_requested_schema(tmp_path, version):
+    args = [sys.executable, "-m", "fatigue_analysis_api.database_admin", "--data-dir", str(tmp_path),
+            "--purpose", "lab", "--schema", f"v{version}"]
+    result = subprocess.run(args, capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    path = tmp_path / "10_measurements" / "lab" / f"v{version}" / "measurements.sqlite3"
+    with sqlite3.connect(path) as connection:
+        assert connection.execute("PRAGMA user_version").fetchone() == (version,)
+        tables = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        columns = {row[1] for row in connection.execute("PRAGMA table_info(measurements)")}
+        assert {"users", "measurements", "user_baselines"} <= tables
+        if version == 1:
+            assert "measurement_features" not in tables
+            assert {"AU02_trend_mean", "AU45_trend_var", "AU26_peakfreq"} <= columns
+            assert len(columns) == 27
+        else:
+            assert "measurement_features" in tables
+            assert "AU02_trend_mean" not in columns
+    if version == 1:
+        with pytest.raises(ValueError, match="schema version"):
+            configured_database(tmp_path, "real", "lab", "v1")
+    else:
+        assert configured_database(tmp_path, "real", "lab", "v2") == path
+
+
+def test_unknown_schema_does_not_create_directory(tmp_path):
+    args = [sys.executable, "-m", "fatigue_analysis_api.database_admin", "--data-dir", str(tmp_path),
+            "--purpose", "lab", "--schema", "v3"]
+    assert subprocess.run(args, capture_output=True).returncode != 0
+    assert not (tmp_path / "10_measurements").exists()

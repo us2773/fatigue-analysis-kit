@@ -7,14 +7,16 @@ from pathlib import Path
 
 from sqlalchemy import create_engine
 
-from .measurements import Base, SCHEMA_VERSION
+from . import schema_v1, schema_v2
+
+SCHEMAS = {"v1": (1, schema_v1.metadata), "v2": (schema_v2.SCHEMA_VERSION, schema_v2.Base.metadata)}
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Create an empty measurement database")
     parser.add_argument("--data-dir", type=Path, default=Path("data"))
     parser.add_argument("--purpose", required=True)
-    parser.add_argument("--schema", required=True)
+    parser.add_argument("--schema", required=True, choices=SCHEMAS)
     parser.add_argument("--name", default="measurements.sqlite3")
     args = parser.parse_args()
     for value in (args.purpose, args.schema):
@@ -33,8 +35,9 @@ def main() -> None:
         engine = create_engine("sqlite+pysqlite://", creator=lambda: sqlite3.connect(path.resolve().as_uri() + "?mode=rw", uri=True))
         try:
             with engine.begin() as connection:
-                Base.metadata.create_all(connection)
-                connection.exec_driver_sql(f"PRAGMA user_version = {SCHEMA_VERSION}")
+                version, metadata = SCHEMAS[args.schema]
+                metadata.create_all(connection)
+                connection.exec_driver_sql(f"PRAGMA user_version = {version}")
         finally:
             engine.dispose()
     except FileExistsError:
