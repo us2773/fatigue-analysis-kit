@@ -27,12 +27,14 @@ class ComposeAnalyzer:
 
     def __init__(self, project_dir: Path, data_dir: Path, env: str, *,
                  version: str | None = None, pipeline: str = "extract_all_features",
-                 timeout: float = 600, compose_project: str = "fatigue-analysis-kit",
+                 timeout: float = 600, compose_project: str = "",
                  host_project_dir: str | None = None, openface_user: str | None = None):
         self.project_dir = project_dir.resolve()
         self.data_dir = data_dir.resolve()
+        if not compose_project.strip():
+            raise ValueError("DOCKER_COMPOSE_PROJECT is required")
         if not env or Path(env).name != env or env in {".", ".."}:
-            raise ValueError("FF_API_ENV must be an experiment environment name")
+            raise ValueError("FF_ENV must be an experiment environment name")
         if timeout <= 0 or not math.isfinite(timeout):
             raise ValueError("Analysis timeout must be positive and finite")
         if not (self.project_dir / "compose.yaml").is_file():
@@ -40,7 +42,7 @@ class ComposeAnalyzer:
         self.env = env
         self.version = version
         if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*", pipeline) or pipeline in {"select_movie", "json_response", "analyze"}:
-            raise ValueError("FF_API_PIPELINE must name an all-feature extraction pipeline")
+            raise ValueError("FF_PIPELINE must name an all-feature extraction pipeline")
         self.result_pipeline = pipeline
         self.parameter_set_id = env
         self.timeout = timeout

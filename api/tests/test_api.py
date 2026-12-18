@@ -214,7 +214,7 @@ def test_v2_saves_measurements_in_capture_order_and_scopes_the_baseline(tmp_path
         encoding="utf-8",
     )
     monkeypatch.setenv("FF_API_PROJECT_DIR", str(feature_map.parents[4]))
-    monkeypatch.setenv("FF_SELECTED_FEATURES_VERSION", "261101_test")
+    monkeypatch.setenv("API_SELECTED_FEATURES_VERSION", "261101_test")
     settings = Settings(tmp_path)
     store = MeasurementStore(tmp_path, "sample")
     store.register_user("a", "利用者A")

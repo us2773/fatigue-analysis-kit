@@ -99,6 +99,23 @@ def test_all_shipped_maps_are_valid():
         assert load_map(directory.name).selected_features
 
 
+@pytest.mark.parametrize("value", [None, "", "  "])
+def test_selection_version_is_required(monkeypatch, value):
+    if value is None:
+        monkeypatch.delenv("API_SELECTED_FEATURES_VERSION", raising=False)
+    else:
+        monkeypatch.setenv("API_SELECTED_FEATURES_VERSION", value)
+    with pytest.raises(ValueError, match="API_SELECTED_FEATURES_VERSION is required"):
+        load_map()
+
+
+def test_api_startup_requires_selection_version(monkeypatch, tmp_path):
+    monkeypatch.delenv("API_SELECTED_FEATURES_VERSION", raising=False)
+    with pytest.raises(ValueError, match="API_SELECTED_FEATURES_VERSION is required"):
+        with TestClient(create_app(Settings(tmp_path))):
+            pass
+
+
 @pytest.mark.parametrize("difference,degree", [
     (.001, "少しだけ"), (.01, "少しだけ"), (.010001, ""),
     (.1, ""), (.100001, "かなり"), (.5, "かなり"), (.500001, "かなり"),

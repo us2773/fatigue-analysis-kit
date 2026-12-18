@@ -25,7 +25,7 @@ fi
 # Compose normally prioritizes exported variables over .env.
 while IFS= read -r name; do
   case "$name" in
-    FF_API_*|STACK_*) unset "$name" ;;
+    FF_*|DB_*|API_*|DOCKER_UID|DOCKER_GID|DOCKER_SOCKET_GID|DOCKER_COMPOSE_PROJECT|DOCKER_HOST_PROJECT_DIR|DOCKER_OPENFACE_USER|STACK_*) unset "$name" ;;
   esac
 done < <(compgen -e)
 
@@ -44,7 +44,7 @@ fi
 compose_environment=$("${compose[@]}" -f compose.yaml config --environment)
 analysis_env=''
 while IFS='=' read -r name value; do
-  if [[ $name == FF_API_ENV ]]; then
+  if [[ $name == FF_ENV ]]; then
     analysis_env=$value
     break
   fi
@@ -52,7 +52,7 @@ done <<< "$compose_environment"
 
 if [[ -z $analysis_env || $analysis_env == . || $analysis_env == .. ||
       $analysis_env == */* || $analysis_env == *\\* || ! -d "fatigued-face-space/conf/$analysis_env" ]]; then
-  printf '%s\n' 'Set FF_API_ENV in .env to an environment folder in fatigued-face-space/conf.' >&2
+  printf '%s\n' 'Set FF_ENV in .env to an environment folder in fatigued-face-space/conf.' >&2
   exit 2
 fi
 if [[ ! -S /var/run/docker.sock ]]; then

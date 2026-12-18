@@ -22,7 +22,13 @@ from fatigue_analysis_api.models import AnalysisResponse, AnalysisResult, Featur
 def adapter(tmp_path):
     (tmp_path / "compose.yaml").write_text("services: {}")
     return ComposeAnalyzer(tmp_path, tmp_path / "data", "adopted-env",
-                           version="test-code")
+                           version="test-code", compose_project="test")
+
+
+@pytest.mark.parametrize("value", ["", "  "])
+def test_compose_project_is_required(tmp_path, value):
+    with pytest.raises(ValueError, match="DOCKER_COMPOSE_PROJECT is required"):
+        ComposeAnalyzer(tmp_path, tmp_path / "data", "env", compose_project=value)
 
 
 def fake_services(adapter, monkeypatch, *, wrong_movie=False, wrong_id=False):
@@ -32,7 +38,7 @@ def fake_services(adapter, monkeypatch, *, wrong_movie=False, wrong_id=False):
     feature_map.write_text(yaml.safe_dump({"selected_features": [
         {"id": "feature", "label": "feature", "tired_dir": "up"}]}), encoding="utf-8")
     monkeypatch.setenv("FF_API_PROJECT_DIR", str(feature_map.parents[4]))
-    monkeypatch.setenv("FF_SELECTED_FEATURES_VERSION", "261101_test")
+    monkeypatch.setenv("API_SELECTED_FEATURES_VERSION", "261101_test")
     def execute(analysis_id, stage, service, args):
         calls.append((stage, service, args))
         if service == "openface":
@@ -93,7 +99,7 @@ def test_v2_queries_adopted_features_and_reselects_without_reanalysis(adapter, m
         ]}), encoding="utf-8")
     select_features("AU04_trend_mean", "AU02_trend_mean")
     monkeypatch.setenv("FF_API_PROJECT_DIR", str(feature_map.parents[4]))
-    monkeypatch.setenv("FF_SELECTED_FEATURES_VERSION", "261101_test")
+    monkeypatch.setenv("API_SELECTED_FEATURES_VERSION", "261101_test")
     monkeypatch.setattr(adapter, "_extract_aus", lambda video: video.stem)
     def extract(analysis_id, stage):
         assert stage == "extract_all_features"
@@ -187,7 +193,7 @@ def test_unconfirmed_stop_blocks_next_request_without_moving_active_input(adapte
 
 def test_daemon_host_paths_are_used_for_child_mounts(tmp_path):
     (tmp_path / "compose.yaml").write_text("services: {}")
-    value = ComposeAnalyzer(tmp_path, tmp_path / "data", "env", host_project_dir="C:/research/kit")
+    value = ComposeAnalyzer(tmp_path, tmp_path / "data", "env", compose_project="test", host_project_dir="C:/research/kit")
     assert value.child_env["STACK_DATA_DIR"] == "C:/research/kit/data"
     assert value.child_env["STACK_CONF_DIR"] == "C:/research/kit/fatigued-face-space/conf"
 
@@ -203,5 +209,5 @@ def test_versioned_pipeline_is_forwarded_to_kedro(adapter, monkeypatch):
 
 @pytest.mark.parametrize("pipeline", ["", "../bad", "select_movie", "json_response", "analyze"])
 def test_invalid_feature_pipeline_is_rejected(adapter, pipeline):
-    with pytest.raises(ValueError, match="FF_API_PIPELINE"):
-        ComposeAnalyzer(adapter.project_dir, adapter.data_dir, "env", pipeline=pipeline)
+    with pytest.raises(ValueError, match="FF_PIPELINE"):
+        ComposeAnalyzer(adapter.project_dir, adapter.data_dir, "env", pipeline=pipeline, compose_project="test")

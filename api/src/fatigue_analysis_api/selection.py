@@ -49,11 +49,13 @@ class Selection(BaseModel):
 
 
 def load_map(version: str | None = None) -> Selection:
-    version = version or os.environ.get("FF_SELECTED_FEATURES_VERSION", "261206_ddi")
+    version = version if version is not None else os.environ.get("API_SELECTED_FEATURES_VERSION", "")
+    if not version.strip():
+        raise ValueError("API_SELECTED_FEATURES_VERSION is required")
     if not re.fullmatch(r"[0-9]{6}_[A-Za-z0-9][A-Za-z0-9_-]*", version):
         raise ValueError("Invalid selection version")
     if os.environ.get("FF_SELECTED_FEATURES_MAP"):
-        raise ValueError("Use FF_SELECTED_FEATURES_VERSION instead of FF_SELECTED_FEATURES_MAP")
+        raise ValueError("Use API_SELECTED_FEATURES_VERSION instead of FF_SELECTED_FEATURES_MAP")
     root = Path(os.environ.get("FF_API_PROJECT_DIR", Path(__file__).resolve().parents[3]))
     path = root / "api/config/selected_features_map" / version / "selected_features_map.yaml"
     with path.open(encoding="utf-8") as stream:

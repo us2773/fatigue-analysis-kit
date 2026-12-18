@@ -2,21 +2,21 @@
 services:
   api:
     environment:
-      FF_API_ENV: ${FF_API_ENV:?Set the adopted experiment environment}
+      FF_ENV: ${FF_ENV:?Set the adopted experiment environment}
       FF_API_PROJECT_DIR: /stack
-      FF_API_HOST_PROJECT_DIR: ${FF_API_HOST_PROJECT_DIR:?Set the host absolute checkout path}
-      FF_API_COMPOSE_PROJECT: ${FF_API_COMPOSE_PROJECT:-fatigue-analysis-kit}
-      FF_API_STAGE_TIMEOUT: ${FF_API_STAGE_TIMEOUT:-600}
-      FF_API_ANALYSIS_VERSION: ${FF_API_ANALYSIS_VERSION:-}
-      FF_API_PIPELINE: ${FF_API_PIPELINE:?Set the feature extraction pipeline}
-      FF_API_OPENFACE_USER: ${FF_API_OPENFACE_USER:-}
-      STACK_UID: ${STACK_UID:-1000}
-      STACK_GID: ${STACK_GID:-1000}
+      DOCKER_HOST_PROJECT_DIR: ${DOCKER_HOST_PROJECT_DIR:?Set the host absolute checkout path}
+      DOCKER_COMPOSE_PROJECT: ${DOCKER_COMPOSE_PROJECT:?Set the Compose project name}
+      API_STAGE_TIMEOUT: ${API_STAGE_TIMEOUT:-600}
+      FF_ANALYSIS_VERSION: ${FF_ANALYSIS_VERSION:-}
+      FF_PIPELINE: ${FF_PIPELINE:?Set the feature extraction pipeline}
+      DOCKER_OPENFACE_USER: ${DOCKER_OPENFACE_USER:-}
+      DOCKER_UID: ${DOCKER_UID:-1000}
+      DOCKER_GID: ${DOCKER_GID:-1000}
     group_add:
-      - ${FF_API_DOCKER_GID:-0}
+      - ${DOCKER_SOCKET_GID:-0}
     volumes:
       - type: bind
-        source: ${FF_API_HOST_PROJECT_DIR:?Set the host absolute checkout path}
+        source: ${DOCKER_HOST_PROJECT_DIR:?Set the host absolute checkout path}
         target: /stack
         read_only: true
       - /var/run/docker.sock:/var/run/docker.sock

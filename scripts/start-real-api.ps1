@@ -17,7 +17,7 @@ function Invoke-RealApiCompose {
 $projectDir = Split-Path -Parent $PSScriptRoot
 $composeFiles = @('-f', 'compose.yaml', '-f', 'compose.api.yaml')
 # Compose normally prioritizes exported variables over .env.
-$previousSettings = @(Get-ChildItem Env: | Where-Object { $_.Name -match '^(FF_API_|STACK_)|^FF_SELECTED_FEATURES_VERSION$' })
+$previousSettings = @(Get-ChildItem Env: | Where-Object { $_.Name -match '^(FF_|DB_|API_|DOCKER_(UID|GID|SOCKET_GID|COMPOSE_PROJECT|HOST_PROJECT_DIR|OPENFACE_USER)$|STACK_)' })
 
 Push-Location -LiteralPath $projectDir
 try {
@@ -28,9 +28,9 @@ try {
         Remove-Item -LiteralPath "Env:$($setting.Name)"
     }
     $baseCompose = Invoke-RealApiCompose @composeFiles config --format json api | Out-String | ConvertFrom-Json
-    $mode = $baseCompose.services.api.environment.FF_API_ANALYSIS_MODE
+    $mode = $baseCompose.services.api.environment.FF_ANALYSIS_MODE
     if ($mode -notin @('real', 'sample')) {
-        throw 'Set FF_API_ANALYSIS_MODE to real or sample.'
+        throw 'Set FF_ANALYSIS_MODE to real or sample.'
     }
     if ($mode -eq 'real') {
         $composeFiles += @('-f', 'compose.real.yaml')
@@ -44,10 +44,10 @@ try {
     }
 
     $resolvedCompose = Invoke-RealApiCompose @composeFiles config --format json api | Out-String | ConvertFrom-Json
-    $environmentName = $resolvedCompose.services.api.environment.FF_API_ENV
+    $environmentName = $resolvedCompose.services.api.environment.FF_ENV
     if ($mode -eq 'real' -and (-not $environmentName -or $environmentName -in '.', '..' -or $environmentName -match '[/\\]' -or
         -not (Test-Path -LiteralPath (Join-Path 'fatigued-face-space/conf' $environmentName) -PathType Container))) {
-        throw 'Set FF_API_ENV in .env to an environment folder in fatigued-face-space/conf.'
+        throw 'Set FF_ENV in .env to an environment folder in fatigued-face-space/conf.'
     }
 
     New-Item -ItemType Directory -Force -Path 'data/01_raw/movie' | Out-Null

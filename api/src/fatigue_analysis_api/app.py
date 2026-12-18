@@ -67,10 +67,10 @@ class Settings:
     def from_env(cls) -> "Settings":
         return cls(
             data_dir=Path(os.environ.get("FF_API_DATA_DIR", "data")).resolve(),
-            max_upload_bytes=int(os.environ.get("FF_API_MAX_UPLOAD_BYTES", 256 * 1024 * 1024)),
+            max_upload_bytes=int(os.environ.get("API_MAX_UPLOAD_BYTES", 256 * 1024 * 1024)),
             ffprobe=os.environ.get("FF_API_FFPROBE", "ffprobe"),
-            db_purpose=os.environ.get("FF_API_DB_PURPOSE", ""),
-            db_schema=os.environ.get("FF_API_DB_SCHEMA", ""),
+            db_purpose=os.environ.get("DB_PURPOSE", ""),
+            db_schema=os.environ.get("DB_SCHEMA", ""),
         )
 
 
@@ -81,22 +81,22 @@ def create_app(
 ) -> FastAPI:
     settings = settings or Settings.from_env()
     if analyzer is None:
-        mode = os.environ.get("FF_API_ANALYSIS_MODE", "sample")
+        mode = os.environ.get("FF_ANALYSIS_MODE", "sample")
         if mode == "sample":
             analyzer = SampleAnalyzer()
         elif mode == "real":
             analyzer = ComposeAnalyzer(
                 project_dir=Path(os.environ.get("FF_API_PROJECT_DIR", ".")),
-                data_dir=settings.data_dir, env=os.environ.get("FF_API_ENV", ""),
-                version=os.environ.get("FF_API_ANALYSIS_VERSION") or None,
-                pipeline=os.environ.get("FF_API_PIPELINE", ""),
-                timeout=float(os.environ.get("FF_API_STAGE_TIMEOUT", "600")),
-                compose_project=os.environ.get("FF_API_COMPOSE_PROJECT", "fatigue-analysis-kit"),
-                host_project_dir=os.environ.get("FF_API_HOST_PROJECT_DIR"),
-                openface_user=os.environ.get("FF_API_OPENFACE_USER") or None,
+                data_dir=settings.data_dir, env=os.environ.get("FF_ENV", ""),
+                version=os.environ.get("FF_ANALYSIS_VERSION") or None,
+                pipeline=os.environ.get("FF_PIPELINE", ""),
+                timeout=float(os.environ.get("API_STAGE_TIMEOUT", "600")),
+                compose_project=os.environ.get("DOCKER_COMPOSE_PROJECT", ""),
+                host_project_dir=os.environ.get("DOCKER_HOST_PROJECT_DIR"),
+                openface_user=os.environ.get("DOCKER_OPENFACE_USER") or None,
             )
         else:
-            raise ValueError("FF_API_ANALYSIS_MODE must be sample or real")
+            raise ValueError("FF_ANALYSIS_MODE must be sample or real")
     validator = validator or FFprobeValidator(settings.ffprobe)
     store = VideoStore(settings.data_dir, settings.max_upload_bytes)
     measurements = MeasurementStore(settings.data_dir, analyzer.mode)
@@ -104,6 +104,7 @@ def create_app(
     busy = asyncio.Lock()
     @asynccontextmanager
     async def lifespan(_app):
+        load_selection()
         if settings.db_purpose is not None:
             path = configured_database(settings.data_dir, analyzer.mode, settings.db_purpose, settings.db_schema or "")
             measurements.select_existing(path)

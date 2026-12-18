@@ -136,7 +136,7 @@ def _begin_transaction(connection) -> None:
 
 def configured_database(data_dir: Path, mode: str, purpose: str, schema: str) -> Path:
     """Resolve one existing database without creating files or accepting path traversal."""
-    for name, value in (("FF_API_DB_PURPOSE", purpose), ("FF_API_DB_SCHEMA", schema)):
+    for name, value in (("DB_PURPOSE", purpose), ("DB_SCHEMA", schema)):
         if not value or value in {".", ".."} or not re.fullmatch(r"[A-Za-z0-9_-]+", value):
             raise ValueError(f"{name} must be a nonempty directory name containing letters, digits, _ or -")
     if mode not in {"sample", "real"} or (mode == "sample") != (purpose.casefold() == "sample"):
@@ -353,9 +353,9 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Register or update a v2 measurement user.")
     parser.add_argument("--data-dir", type=Path, default=os.environ.get("FF_API_DATA_DIR", "data"))
     parser.add_argument("--mode", choices=("sample", "real"),
-                        default=os.environ.get("FF_API_ANALYSIS_MODE", "sample"))
-    parser.add_argument("--purpose", default=os.environ.get("FF_API_DB_PURPOSE", ""))
-    parser.add_argument("--schema", default=os.environ.get("FF_API_DB_SCHEMA", ""))
+                        default=os.environ.get("FF_ANALYSIS_MODE", "sample"))
+    parser.add_argument("--purpose", default=os.environ.get("DB_PURPOSE", ""))
+    parser.add_argument("--schema", default=os.environ.get("DB_SCHEMA", ""))
     parser.add_argument("user_id")
     parser.add_argument("name")
     args = parser.parse_args()
