@@ -30,40 +30,48 @@ while IFS= read -r name; do
 done < <(compgen -e)
 
 compose=(docker compose --env-file .env --project-name fatigue-analysis-kit)
-real_files=(-f compose.yaml -f compose.api.yaml -f compose.real.yaml)
+compose_files=(-f compose.yaml -f compose.api.yaml)
+"${compose[@]}" "${compose_files[@]}" config --quiet
+compose_environment=$("${compose[@]}" "${compose_files[@]}" config --environment)
+mode=''
+analysis_env=''
+while IFS='=' read -r name value; do
+  case "$name" in
+    FF_ANALYSIS_MODE) mode=$value ;;
+    FF_ENV) analysis_env=$value ;;
+  esac
+done <<< "$compose_environment"
+case "$mode" in
+  real) compose_files+=(-f compose.real.yaml) ;;
+  sample) ;;
+  *) printf '%s\n' 'Set FF_ANALYSIS_MODE to real or sample.' >&2; exit 2 ;;
+esac
 if [[ $action == --config ]]; then
-  exec "${compose[@]}" "${real_files[@]}" config api
+  exec "${compose[@]}" "${compose_files[@]}" config api
 fi
-if [[ ! -f fatigued-face-space/pyproject.toml ]]; then
+if [[ $mode == real && ! -f fatigued-face-space/pyproject.toml ]]; then
   printf '%s\n' 'Initialize the analysis submodule with git submodule update --init --recursive.' >&2
   exit 1
 fi
 
-# Resolve local .env settings through Compose without executing the file as shell code.
-"${compose[@]}" "${real_files[@]}" config --quiet
-compose_environment=$("${compose[@]}" -f compose.yaml config --environment)
-analysis_env=''
-while IFS='=' read -r name value; do
-  if [[ $name == FF_ENV ]]; then
-    analysis_env=$value
-    break
-  fi
-done <<< "$compose_environment"
+"${compose[@]}" "${compose_files[@]}" config --quiet
 
-if [[ -z $analysis_env || $analysis_env == . || $analysis_env == .. ||
+if [[ $mode == real ]] && [[ -z $analysis_env || $analysis_env == . || $analysis_env == .. ||
       $analysis_env == */* || $analysis_env == *\\* || ! -d "fatigued-face-space/conf/$analysis_env" ]]; then
   printf '%s\n' 'Set FF_ENV in .env to an environment folder in fatigued-face-space/conf.' >&2
   exit 2
 fi
-if [[ ! -S /var/run/docker.sock ]]; then
+if [[ $mode == real && ! -S /var/run/docker.sock ]]; then
   printf '%s\n' 'The real API requires the local Docker socket at /var/run/docker.sock.' >&2
   exit 1
 fi
 
 mkdir -p data/01_raw/movie
 if [[ $action == --no-build ]]; then
-  exec "${compose[@]}" "${real_files[@]}" up --no-build --pull never -d api
+  exec "${compose[@]}" "${compose_files[@]}" up --no-build --pull never api
 fi
-"${compose[@]}" -f compose.yaml build kedro
-"${compose[@]}" -f compose.yaml pull openface
-"${compose[@]}" "${real_files[@]}" up --build -d api
+if [[ $mode == real ]]; then
+  "${compose[@]}" -f compose.yaml build kedro
+  "${compose[@]}" -f compose.yaml pull openface
+fi
+"${compose[@]}" "${compose_files[@]}" up --build api
