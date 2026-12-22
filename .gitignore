@@ -15,6 +15,7 @@ dist/
 logs/
 *.mp4
 *.mov
+*.webm
 
 # Private adopted experiment selection
 /api/config/selected_features_map.yaml

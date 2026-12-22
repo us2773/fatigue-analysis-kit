@@ -62,8 +62,22 @@ class StorageTests(unittest.TestCase):
     def test_media_types(self):
         self.assertEqual(media_extension("video/mp4; charset=binary"), ".mp4")
         self.assertEqual(media_extension("video/quicktime"), ".mov")
+        self.assertEqual(media_extension("video/webm; codecs=vp9"), ".webm")
         with self.assertRaises(UploadError):
             media_extension("application/octet-stream")
+
+    def test_pending_and_failed_webm(self):
+        identifier = uuid4().hex
+        with self.store.begin(identifier, ".webm") as pending:
+            pending.write(b"video")
+            video = pending.finish()
+        with self.assertRaises(UploadError) as caught:
+            self.store.ensure_empty()
+        self.assertEqual(caught.exception.code, "PENDING_VIDEO_EXISTS")
+        archived = self.store.archive(video, failed=True)
+        self.assertEqual(archived.read_bytes(), b"video")
+        self.assertEqual(archived.suffix, ".webm")
+        self.store.ensure_empty()
 
 
 if __name__ == "__main__":

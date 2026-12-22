@@ -32,7 +32,7 @@ def send(client, content=b"synthetic-video", pipeline="daily", content_type="vid
     return client.post(f"/v1/analyses?pipeline={pipeline}", content=content, headers={"Content-Type": content_type})
 
 
-@pytest.mark.parametrize("content_type,extension", [("video/mp4", ".mp4"), ("video/quicktime", ".mov")])
+@pytest.mark.parametrize("content_type,extension", [("video/mp4", ".mp4"), ("video/quicktime", ".mov"), ("video/webm; codecs=vp8", ".webm")])
 def test_upload_saves_exact_bytes_and_returns_contract(client, tmp_path, content_type, extension):
     response = send(client, content_type=content_type)
     assert response.status_code == 200
@@ -195,12 +195,12 @@ def test_user_registration_assigns_distinct_ids_and_requires_duplicate_confirmat
     assert client.get(f'/v2/users/{second["user_id"]}/measurements').json()["measurements"] == []
 
 
-def send_v2(client, user_id="a", captured_at="2026-12-03T09:00:00+09:00"):
+def send_v2(client, user_id="a", captured_at="2026-12-03T09:00:00+09:00", content_type="video/mp4"):
     return client.post(
         "/v2/analyses",
         params={"pipeline": "daily", "user_id": user_id, "captured_at": captured_at},
         content=b"synthetic-video",
-        headers={"Content-Type": "video/mp4"},
+        headers={"Content-Type": content_type},
     )
 
 
@@ -228,9 +228,10 @@ def test_v2_saves_measurements_in_capture_order_and_scopes_the_baseline(tmp_path
         }
         assert "measurement" not in send(client).json()
 
-        latest = send_v2(client).json()
+        latest = send_v2(client, content_type="video/webm; codecs=vp8").json()
         assert latest["schema_version"] == "2.0"
         assert latest["status"] == "succeeded"
+        assert (tmp_path / "01_raw/processed_movie" / f"{latest['analysis_id']}.webm").read_bytes() == b"synthetic-video"
         assert latest["measurement"] == {
             "measurement_id": latest["analysis_id"],
             "user_id": "a",

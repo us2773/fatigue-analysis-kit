@@ -43,6 +43,7 @@ if (($#)); then
   fi
   movie="$input/$name.mp4"
   if [[ ! -f "$movie" ]]; then movie="$input/$name.mov"; fi
+  if [[ ! -f "$movie" ]]; then movie="$input/$name.webm"; fi
   test -f "$movie" || { echo "Movie not found: $name" >&2; exit 1; }
   process_movie "$movie"
   exit 0
@@ -50,9 +51,9 @@ fi
 
 # No argument retains the original batch behavior.
 shopt -s nullglob
-movies=("$input"/*.mp4 "$input"/*.mov)
+movies=("$input"/*.mp4 "$input"/*.mov "$input"/*.webm)
 if (("${#movies[@]}" == 0)); then
-  echo "No .mp4/.mov videos found in $input" >&2
+  echo "No .mp4/.mov/.webm videos found in $input" >&2
   exit 1
 fi
 for movie in "${movies[@]}"; do

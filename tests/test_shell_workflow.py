@@ -123,6 +123,16 @@ class ShellWorkflowTests(unittest.TestCase):
         self.assertTrue(args[args.index("-f") + 1].endswith("quicktime.mov"))
         self.assertTrue((self.temporary / "quicktime.csv").exists())
 
+    def test_webm_explicit_and_batch(self):
+        (self.movies / "browser.webm").touch()
+        result = self.run_script("scripts/openface.sh", "browser")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(self.log(self.extract_log)[0][1].endswith("browser.webm"))
+        self.extract_log.unlink()
+        result = self.run_script("scripts/openface.sh")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(any(args[1].endswith("browser.webm") for args in self.log(self.extract_log)))
+
     def test_failure_or_missing_output_does_not_publish_partial_csv(self):
         for options in ({"FAIL_EXTRACTION": "1"}, {"MISSING_OUTPUT": "1"}):
             with self.subTest(options=options):
