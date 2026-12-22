@@ -73,7 +73,7 @@ def _begin_transaction(connection) -> None:
     connection.exec_driver_sql("BEGIN")
 
 
-def configured_database(data_dir: Path, mode: str, purpose: str, schema: str) -> Path:
+def configured_database(data_dir: Path, mode: str, purpose: str, schema: str, *, expected_version: int = SCHEMA_VERSION) -> Path:
     """Resolve one existing database without creating files or accepting path traversal."""
     for name, value in (("DB_PURPOSE", purpose), ("DB_SCHEMA", schema)):
         if not value or value in {".", ".."} or not re.fullmatch(r"[A-Za-z0-9_-]+", value):
@@ -94,7 +94,7 @@ def configured_database(data_dir: Path, mode: str, purpose: str, schema: str) ->
     # Read-only validation avoids creating or initializing an accidentally selected file.
     try:
         with closing(sqlite3.connect(files[0].resolve().as_uri() + "?mode=ro", uri=True)) as connection:
-            if connection.execute("PRAGMA user_version").fetchone() != (SCHEMA_VERSION,):
+            if connection.execute("PRAGMA user_version").fetchone() != (expected_version,):
                 raise ValueError("Unsupported database schema version")
     except sqlite3.Error as exc:
         raise ValueError("Cannot open configured database") from exc

@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 
 from starlette.datastructures import Headers, QueryParams
 
-from .models import MeasurementReference
+from .models import MeasurementReference, MeasurementReferenceV3
 from .storage import UploadError, media_extension
 
 
@@ -14,10 +14,15 @@ def parse_analysis_query(
     analysis_id: str,
     *,
     v2: bool,
+    v3: bool = False,
 ) -> tuple[str, MeasurementReference | None]:
     """パイプラインを選び、v2では保存する測定の利用者とUTC撮影日時を確定する。"""
     # Legacy pipeline is accepted but never selects server execution conditions.
     permitted = {"pipeline", "user_id", "captured_at"} if v2 else {"pipeline"}
+    if v3:
+        permitted.add("tag")
+        if len(params.getlist("tag")) > 1:
+            raise UploadError("INVALID_ANALYSIS_REQUEST", "tagは1つだけ指定してください。")
     if set(params) - permitted or len(params.getlist("pipeline")) > 1:
         raise UploadError("INVALID_ANALYSIS_REQUEST", "指定できないクエリがあります。")
     pipeline = allowed_pipelines[0]
@@ -36,8 +41,10 @@ def parse_analysis_query(
             "INVALID_CAPTURED_AT", "captured_atに時差付きの撮影日時を指定してください。"
         ) from exc
 
-    return pipeline, MeasurementReference(
-        measurement_id=analysis_id, user_id=params["user_id"], captured_at=captured_at
+    reference = MeasurementReferenceV3 if v3 else MeasurementReference
+    extra = {"tag": params.get("tag")} if v3 else {}
+    return pipeline, reference(
+        measurement_id=analysis_id, user_id=params["user_id"], captured_at=captured_at, **extra
     )
 
 
