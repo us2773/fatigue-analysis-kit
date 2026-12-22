@@ -19,6 +19,7 @@ from .analysis_request import parse_analysis_query, validate_upload_headers
 from .compose_analysis import AnalysisExecutionError, ComposeAnalyzer
 from .measurements import MeasurementDatabaseError, MeasurementStore, configured_database, load_selection, selected_result
 from .measurements_v3 import MeasurementStoreV3
+from .measurement_routes_v3 import measurement_router
 from .models import (
     AnalysisResponseV3, MeasurementHistoryV3, BaselineSelectionV3,
     AnalysisError,
@@ -408,6 +409,7 @@ def create_app(
 
     app.include_router(v2_router)
     app.include_router(v3_router)
+    app.include_router(measurement_router(measurements, resource_error))
     return app
 
 

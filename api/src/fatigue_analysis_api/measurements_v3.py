@@ -1,7 +1,7 @@
 """V3 measurement storage; existing V2 storage remains unchanged."""
 from datetime import UTC
 
-from sqlalchemy import exists, select
+from sqlalchemy import delete, exists, func, select
 from sqlalchemy.dialects.sqlite import insert
 
 from .measurements import MeasurementDatabaseError, MeasurementStore
@@ -72,3 +72,67 @@ class MeasurementStoreV3(MeasurementStore):
             session.execute(statement.on_conflict_do_update(index_elements=[UserBaseline.user_id],
                             set_={"measurement_id": statement.excluded.measurement_id}))
             return "ok", row.tag
+
+
+    @staticmethod
+    def _utc_string(value):
+        return value.astimezone(UTC).isoformat(timespec="microseconds")
+
+    def create_empty_measurement(self, user_id, measurement_id, captured_at, tag):
+        with self._session() as session:
+            if session.get(User, user_id) is None:
+                return None
+            row = Measurement(measurement_id=measurement_id, user_id=user_id,
+                              captured_at=self._utc_string(captured_at), tag=tag)
+            session.add(row)
+            session.flush()
+            return {"measurement_id": row.measurement_id, "user_id": row.user_id,
+                    "captured_at": row.captured_at, "tag": row.tag}
+
+    def list_measurements(self, start, end, limit, offset):
+        condition = (Measurement.captured_at >= self._utc_string(start),
+                     Measurement.captured_at < self._utc_string(end))
+        with self._session() as session:
+            total = session.scalar(select(func.count()).select_from(Measurement).where(*condition))
+            rows = session.execute(select(Measurement.measurement_id, Measurement.user_id,
+                                          Measurement.captured_at, Measurement.tag)
+                                   .where(*condition)
+                                   .order_by(Measurement.captured_at, Measurement.measurement_id)
+                                   .limit(limit).offset(offset))
+            return {"measurements": [dict(row._mapping) for row in rows], "total": total,
+                    "limit": limit, "offset": offset}
+
+    def update_measurement(self, user_id, measurement_id, changes):
+        with self._session() as session:
+            row = session.scalar(select(Measurement).where(Measurement.user_id == user_id,
+                                  Measurement.measurement_id == measurement_id))
+            if row is None:
+                return None
+            if "captured_at" in changes:
+                row.captured_at = self._utc_string(changes["captured_at"])
+            if "tag" in changes:
+                row.tag = changes["tag"]
+            session.flush()
+            return {"measurement_id": row.measurement_id, "user_id": row.user_id,
+                    "captured_at": row.captured_at, "tag": row.tag}
+
+    def delete_measurement(self, user_id, measurement_id):
+        with self._session() as session:
+            row = session.scalar(select(Measurement).where(Measurement.user_id == user_id,
+                                  Measurement.measurement_id == measurement_id))
+            if row is None:
+                return False
+            session.execute(delete(UserBaseline).where(UserBaseline.user_id == user_id,
+                                                       UserBaseline.measurement_id == measurement_id))
+            session.execute(delete(MeasurementFeature).where(MeasurementFeature.measurement_id == measurement_id))
+            session.delete(row)
+            return True
+
+    def feature_count(self, user_id, measurement_id):
+        with self._session() as session:
+            found = session.scalar(select(exists().where(Measurement.user_id == user_id,
+                                                           Measurement.measurement_id == measurement_id)))
+            if not found:
+                return None
+            return session.scalar(select(func.count()).select_from(MeasurementFeature)
+                                  .where(MeasurementFeature.measurement_id == measurement_id))

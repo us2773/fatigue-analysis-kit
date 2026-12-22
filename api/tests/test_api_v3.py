@@ -132,3 +132,100 @@ def test_v2_db_rejects_v3_requests(tmp_path, monkeypatch):
         response = client.get('/v3/users')
         assert response.status_code == 409
         assert response.json()['error']['code'] == 'API_DB_VERSION_MISMATCH'
+
+
+def test_manual_measurement_creation_and_validation(client_v3):
+    client, path = client_v3
+    url = '/v3/users/u/measurements'
+    body = {'captured_at': '2026-12-04T09:00:00+09:00', 'tag': '入室'}
+    result = client.post(url, json=body)
+    assert result.status_code == 201, result.text
+    created = result.json()
+    assert created['user_id'] == 'u' and created['tag'] == '入室'
+    assert created['captured_at'].startswith('2026-12-04T00:00:00')
+    assert result.headers['cache-control'] == 'no-store'
+    with sqlite3.connect(path) as conn:
+        row = conn.execute('SELECT captured_at, tag FROM measurements WHERE measurement_id=?',
+                           (created['measurement_id'],)).fetchone()
+        assert row == ('2026-12-04T00:00:00.000000+00:00', '入室')
+        assert conn.execute('SELECT count(*) FROM measurement_features WHERE measurement_id=?',
+                            (created['measurement_id'],)).fetchone() == (0,)
+    assert client.post(url, json={'captured_at': '2026-12-05T00:00:00Z'}).json()['tag'] is None
+    assert client.post('/v3/users/missing/measurements', json=body).status_code == 404
+    assert client.post(url, json={'captured_at': '2026-12-04T00:00:00'}).status_code == 422
+    assert client.post(url, json={**body, 'unexpected': 1}).status_code == 422
+    # Exact timestamp conflict enforcement is explicitly deferred to another task.
+    assert client.post(url, json=body).status_code == 201
+
+
+def test_all_users_period_filter_and_pagination(client_v3):
+    client, path = client_v3
+    with sqlite3.connect(path) as conn:
+        conn.execute("INSERT INTO users(user_id,name) VALUES ('other','Other')")
+        conn.execute("INSERT INTO measurements(measurement_id,user_id,captured_at,tag) VALUES (?,?,?,?)",
+                     ('other-entry', 'other', '2026-12-02T00:00:00.000000+00:00', 'in'))
+    params = {'start': '2026-12-02T09:00:00+09:00', 'end': '2026-12-03T09:00:00+09:00', 'limit': 1}
+    first = client.get('/v3/measurements', params=params)
+    assert first.status_code == 200
+    assert first.json()['total'] == 2
+    assert first.json()['measurements'][0]['measurement_id'] == 'empty'
+    second = client.get('/v3/measurements', params={**params, 'offset': 1}).json()
+    assert second['measurements'][0]['user_id'] == 'other'
+    assert second['total'] == 2
+    assert client.get('/v3/measurements', params={**params, 'offset': 2}).json()['measurements'] == []
+    assert client.get('/v3/measurements', params={**params, 'end': params['start']}).status_code == 400
+    assert client.get('/v3/measurements', params={**params, 'start': '2026-12-01T00:00:00'}).status_code == 422
+    assert client.get('/v3/measurements', params={**params, 'limit': 0}).status_code == 422
+    assert client.get('/v3/measurements', params={**params, 'offset': -1}).status_code == 422
+
+
+def test_update_preserves_features_and_supports_tag_removal(client_v3):
+    client, path = client_v3
+    url = '/v3/users/u/measurements/old'
+    result = client.patch(url, json={'captured_at': '2026-12-05T09:00:00+09:00'})
+    assert result.status_code == 200
+    assert result.json()['tag'] == 'in'
+    assert result.json()['captured_at'].startswith('2026-12-05T00:00:00')
+    assert client.patch(url, json={'tag': None}).json()['tag'] is None
+    assert client.patch(url, json={}).status_code == 422
+    assert client.patch(url, json={'captured_at': None}).status_code == 422
+    assert client.patch('/v3/users/other/measurements/old', json={'tag': 'x'}).status_code == 404
+    with sqlite3.connect(path) as conn:
+        assert conn.execute("SELECT feature_value FROM measurement_features WHERE measurement_id='old'").fetchone() == (1.0,)
+
+
+def test_feature_count_and_delete_related_data_without_removing_video(client_v3):
+    client, path = client_v3
+    with sqlite3.connect(path) as conn:
+        conn.execute("INSERT INTO measurement_features(measurement_id,feature_id,feature_value) VALUES ('old','nullable',NULL)")
+    assert client.get('/v3/users/u/measurements/old/features/count').json() == {'count': 2}
+    assert client.get('/v3/users/u/measurements/empty/features/count').json() == {'count': 0}
+    assert client.get('/v3/users/other/measurements/old/features/count').status_code == 404
+    assert client.put('/v3/users/u/baseline', json={'measurement_id': 'old'}).status_code == 200
+    video = path.parent / 'old.mp4'
+    video.write_bytes(b'video')
+    assert client.delete('/v3/users/other/measurements/old').status_code == 404
+    response = client.delete('/v3/users/u/measurements/old')
+    assert response.status_code == 204 and not response.content
+    assert response.headers['cache-control'] == 'no-store'
+    assert video.read_bytes() == b'video'
+    with sqlite3.connect(path) as conn:
+        assert conn.execute("SELECT count(*) FROM measurements WHERE measurement_id='old'").fetchone() == (0,)
+        assert conn.execute("SELECT count(*) FROM measurement_features WHERE measurement_id='old'").fetchone() == (0,)
+        assert conn.execute("SELECT count(*) FROM user_baselines WHERE user_id='u'").fetchone() == (0,)
+        assert conn.execute("SELECT count(*) FROM measurements WHERE measurement_id='new'").fetchone() == (1,)
+    assert client.delete('/v3/users/u/measurements/old').status_code == 404
+
+
+def test_delete_rolls_back_related_removals_on_failure(client_v3):
+    client, path = client_v3
+    assert client.put('/v3/users/u/baseline', json={'measurement_id': 'old'}).status_code == 200
+    with sqlite3.connect(path) as conn:
+        conn.execute("""CREATE TRIGGER fail_delete BEFORE DELETE ON measurements
+                        WHEN OLD.measurement_id = 'old'
+                        BEGIN SELECT RAISE(ABORT, 'simulated failure'); END""")
+    assert client.delete('/v3/users/u/measurements/old').status_code == 500
+    with sqlite3.connect(path) as conn:
+        assert conn.execute("SELECT count(*) FROM measurements WHERE measurement_id='old'").fetchone() == (1,)
+        assert conn.execute("SELECT count(*) FROM measurement_features WHERE measurement_id='old'").fetchone() == (1,)
+        assert conn.execute("SELECT measurement_id FROM user_baselines WHERE user_id='u'").fetchone() == ('old',)
