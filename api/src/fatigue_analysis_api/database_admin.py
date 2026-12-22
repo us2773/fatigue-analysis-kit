@@ -7,9 +7,10 @@ from pathlib import Path
 
 from sqlalchemy import create_engine
 
-from . import schema_v1, schema_v2
+from . import schema_v1, schema_v2, schema_v3
 
-SCHEMAS = {"v1": (1, schema_v1.metadata), "v2": (schema_v2.SCHEMA_VERSION, schema_v2.Base.metadata)}
+SCHEMAS = {"v1": (1, schema_v1.metadata), "v2": (schema_v2.SCHEMA_VERSION, schema_v2.Base.metadata),
+           "v3": (schema_v3.SCHEMA_VERSION, schema_v3.Base.metadata)}
 
 
 def main() -> None:

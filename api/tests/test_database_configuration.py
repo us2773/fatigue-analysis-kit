@@ -83,7 +83,7 @@ def test_database_creation_requires_explicit_empty_directory(tmp_path):
     assert subprocess.run(args, capture_output=True).returncode != 0
 
 
-@pytest.mark.parametrize("version", [1, 2])
+@pytest.mark.parametrize("version", [1, 2, 3])
 def test_create_requested_schema(tmp_path, version):
     args = [sys.executable, "-m", "fatigue_analysis_api.database_admin", "--data-dir", str(tmp_path),
             "--purpose", "lab", "--schema", f"v{version}"]
@@ -105,12 +105,34 @@ def test_create_requested_schema(tmp_path, version):
     if version == 1:
         with pytest.raises(ValueError, match="schema version"):
             configured_database(tmp_path, "real", "lab", "v1")
-    else:
+    elif version == 2:
         assert configured_database(tmp_path, "real", "lab", "v2") == path
+    else:
+        with pytest.raises(ValueError, match="schema version"):
+            configured_database(tmp_path, "real", "lab", "v3")
+
+
+def test_v3_tags_constraints_and_no_features(tmp_path):
+    args = [sys.executable, "-m", "fatigue_analysis_api.database_admin", "--data-dir", str(tmp_path),
+            "--purpose", "lab", "--schema", "v3"]
+    assert subprocess.run(args, capture_output=True).returncode == 0
+    path = tmp_path / "10_measurements" / "lab" / "v3" / "measurements.sqlite3"
+    with sqlite3.connect(path) as connection:
+        connection.execute("PRAGMA foreign_keys = ON")
+        connection.execute("INSERT INTO users (user_id, name) VALUES ('u', 'User'), ('other', 'Other')")
+        connection.execute("INSERT INTO measurements (measurement_id, user_id, captured_at, tag) VALUES (?, ?, ?, ?)",
+                           ('m1', 'u', '2026-12-22T10:00:00Z', '自由なタグ'))
+        connection.execute("INSERT INTO measurements (measurement_id, user_id, captured_at) VALUES (?, ?, ?)",
+                           ('m2', 'u', '2026-12-22T11:00:00Z'))
+        assert connection.execute("SELECT tag FROM measurements ORDER BY measurement_id").fetchall() == [('自由なタグ',), (None,)]
+        assert connection.execute("SELECT COUNT(*) FROM measurement_features").fetchone() == (0,)
+        with pytest.raises(sqlite3.IntegrityError):
+            connection.execute("INSERT INTO user_baselines (user_id, measurement_id) VALUES ('other', 'm1')")
+    assert subprocess.run(args, capture_output=True).returncode != 0
 
 
 def test_unknown_schema_does_not_create_directory(tmp_path):
     args = [sys.executable, "-m", "fatigue_analysis_api.database_admin", "--data-dir", str(tmp_path),
-            "--purpose", "lab", "--schema", "v3"]
+            "--purpose", "lab", "--schema", "v4"]
     assert subprocess.run(args, capture_output=True).returncode != 0
     assert not (tmp_path / "10_measurements").exists()
