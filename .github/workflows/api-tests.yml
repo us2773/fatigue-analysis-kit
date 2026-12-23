@@ -19,6 +19,7 @@ jobs:
       DB_SCHEMA: v2
       API_SELECTED_FEATURES_VERSION: 261206_ddi
       DOCKER_COMPOSE_PROJECT: fatigue-analysis-kit
+      FF_API_PROJECT_DIR: ${{ github.workspace }}
     steps:
       - uses: actions/checkout@v4
         with:
