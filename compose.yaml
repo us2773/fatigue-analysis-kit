@@ -1,7 +1,7 @@
 services:
   openface:
     image: algebr/openface:latest
-    user: "${STACK_UID:-1000}:${STACK_GID:-1000}"
+    user: "${DOCKER_UID:-1000}:${DOCKER_GID:-1000}"
     working_dir: /home/openface-build
     entrypoint: ["/bin/bash", "/scripts/openface.sh"]
     volumes:
@@ -9,7 +9,7 @@ services:
       - ${STACK_SCRIPTS_DIR:-./scripts}:/scripts:ro
 
   kedro:
-    user: "${STACK_UID:-1000}:${STACK_GID:-1000}"
+    user: "${DOCKER_UID:-1000}:${DOCKER_GID:-1000}"
     environment:
       HOME: /tmp
       KEDRO_LOGGING_CONFIG: /app/container-logging.yml

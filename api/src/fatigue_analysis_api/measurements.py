@@ -3,6 +3,7 @@
 import argparse
 import math
 import os
+import re
 import sqlite3
 from contextlib import closing, contextmanager
 from datetime import UTC
@@ -13,20 +14,13 @@ from uuid import uuid4
 from .selection import load_map
 from sqlalchemy import (
     URL,
-    Column,
-    ForeignKey,
-    ForeignKeyConstraint,
-    Index,
-    String,
-    Table,
-    UniqueConstraint,
     create_engine,
     event,
     literal,
     select,
 )
 from sqlalchemy.dialects.sqlite import insert
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
+from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import NullPool
 
 from .models import (
@@ -42,7 +36,7 @@ from .models import (
 )
 
 
-SCHEMA_VERSION = 2
+from .schema_v2 import Base, Measurement, MeasurementFeature, SCHEMA_VERSION, User, UserBaseline
 
 
 def load_selection() -> dict[str, str]:
@@ -59,60 +53,6 @@ def selected_result(values: dict[str, float | None], labels: dict[str, str]) -> 
         )
         features.append(Feature(id=feature_id, label=label, value=value, error=error))
     return AnalysisResult(features=features)
-
-
-class Base(DeclarativeBase):
-    pass
-
-
-class User(Base):
-    __tablename__ = "users"
-
-    user_id: Mapped[str] = mapped_column(primary_key=True)
-    name: Mapped[str]
-
-
-class Measurement(Base):
-    __table__ = Table(
-        "measurements",
-        Base.metadata,
-        Column("measurement_id", String, primary_key=True),
-        Column("user_id", ForeignKey("users.user_id"), nullable=False),
-        Column("captured_at", String, nullable=False),
-        Column("pipeline", String),
-        Column("analysis_version", String),
-        Column("parameter_set_id", String),
-        UniqueConstraint("user_id", "measurement_id"),
-    )
-
-
-Index(
-    "measurements_history",
-    Measurement.user_id,
-    Measurement.captured_at.desc(),
-    Measurement.measurement_id.desc(),
-)
-
-
-class MeasurementFeature(Base):
-    __tablename__ = "measurement_features"
-
-    measurement_id: Mapped[str] = mapped_column(ForeignKey("measurements.measurement_id"), primary_key=True)
-    feature_id: Mapped[str] = mapped_column(primary_key=True)
-    feature_value: Mapped[float | None]
-
-
-class UserBaseline(Base):
-    __tablename__ = "user_baselines"
-    __table_args__ = (
-        ForeignKeyConstraint(
-            ["user_id", "measurement_id"],
-            ["measurements.user_id", "measurements.measurement_id"],
-        ),
-    )
-
-    user_id: Mapped[str] = mapped_column(primary_key=True)
-    measurement_id: Mapped[str]
 
 
 class MeasurementDatabaseError(Exception):
@@ -133,19 +73,58 @@ def _begin_transaction(connection) -> None:
     connection.exec_driver_sql("BEGIN")
 
 
+def configured_database(data_dir: Path, mode: str, purpose: str, schema: str, *, expected_version: int = SCHEMA_VERSION) -> Path:
+    """Resolve one existing database without creating files or accepting path traversal."""
+    for name, value in (("DB_PURPOSE", purpose), ("DB_SCHEMA", schema)):
+        if not value or value in {".", ".."} or not re.fullmatch(r"[A-Za-z0-9_-]+", value):
+            raise ValueError(f"{name} must be a nonempty directory name containing letters, digits, _ or -")
+    if mode not in {"sample", "real"} or (mode == "sample") != (purpose.casefold() == "sample"):
+        raise ValueError("sample mode requires sample purpose; real mode requires another purpose")
+    root = (data_dir / "10_measurements").resolve()
+    purpose_dir = root / purpose
+    schema_dir = purpose_dir / schema
+    if purpose_dir.is_symlink() or schema_dir.is_symlink():
+        raise ValueError("Database directories must not be symbolic links")
+    directory = schema_dir.resolve()
+    if not directory.is_relative_to(root) or not directory.is_dir():
+        raise ValueError("Configured database directory does not exist or is outside the data directory")
+    files = [p for p in directory.iterdir() if p.is_file() and p.suffix.lower() in {".sqlite", ".sqlite3", ".db"}]
+    if len(files) != 1 or files[0].is_symlink():
+        raise ValueError("Configured database directory must contain exactly one database file (.sqlite, .sqlite3 or .db)")
+    # Read-only validation avoids creating or initializing an accidentally selected file.
+    try:
+        with closing(sqlite3.connect(files[0].resolve().as_uri() + "?mode=ro", uri=True)) as connection:
+            if connection.execute("PRAGMA user_version").fetchone() != (expected_version,):
+                raise ValueError("Unsupported database schema version")
+    except sqlite3.Error as exc:
+        raise ValueError("Cannot open configured database") from exc
+    return files[0]
+
+
 class MeasurementStore:
-    def __init__(self, data_dir: Path, mode: str):
+    def __init__(self, data_dir: Path, mode: str, path: Path | None = None):
         filename = "measurements.sqlite3" if mode == "real" else "sample.sqlite3"
         self._legacy_path = data_dir / "10_measurements" / filename
-        self.path = self._legacy_path.with_stem(self._legacy_path.stem + "_v2")
+        self.path = path or self._legacy_path.with_stem(self._legacy_path.stem + "_v2")
+        database_url = URL.create("sqlite+pysqlite", database=str(self.path.resolve()))
+        options = {"creator": lambda: sqlite3.connect(self.path.resolve().as_uri() + "?mode=rw", uri=True)} if path else {}
         self._engine = create_engine(
-            URL.create("sqlite+pysqlite", database=str(self.path.resolve())),
+            database_url,
             poolclass=NullPool,
+            **options,
         )
         event.listen(self._engine, "connect", _configure_connection)
         event.listen(self._engine, "begin", _begin_transaction)
         self._sessions = sessionmaker(self._engine)
         self._initialization_lock = Lock()
+        self._initialized = False
+
+    def select_existing(self, path: Path) -> None:
+        replacement = MeasurementStore(path.parent, "real", path=path)
+        self._engine.dispose()
+        self.path = replacement.path
+        self._engine = replacement._engine
+        self._sessions = replacement._sessions
         self._initialized = False
 
     def _initialize(self) -> None:
@@ -313,12 +292,15 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Register or update a v2 measurement user.")
     parser.add_argument("--data-dir", type=Path, default=os.environ.get("FF_API_DATA_DIR", "data"))
     parser.add_argument("--mode", choices=("sample", "real"),
-                        default=os.environ.get("FF_API_ANALYSIS_MODE", "sample"))
+                        default=os.environ.get("FF_ANALYSIS_MODE", "sample"))
+    parser.add_argument("--purpose", default=os.environ.get("DB_PURPOSE", ""))
+    parser.add_argument("--schema", default=os.environ.get("DB_SCHEMA", ""))
     parser.add_argument("user_id")
     parser.add_argument("name")
     args = parser.parse_args()
     try:
-        MeasurementStore(args.data_dir, args.mode).register_user(args.user_id, args.name)
+        path = configured_database(args.data_dir, args.mode, args.purpose, args.schema)
+        MeasurementStore(args.data_dir, args.mode, path=path).register_user(args.user_id, args.name)
     except ValueError as exc:
         parser.error(str(exc))
 

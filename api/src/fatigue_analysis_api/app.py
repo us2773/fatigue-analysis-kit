@@ -4,10 +4,11 @@ import asyncio
 import logging
 import os
 from dataclasses import dataclass
+from contextlib import asynccontextmanager
 from pathlib import Path
 from uuid import uuid4
 
-from fastapi import APIRouter, FastAPI, Request, Response
+from fastapi import APIRouter, FastAPI, Query, Request, Response
 from fastapi.responses import JSONResponse
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.requests import ClientDisconnect
@@ -16,8 +17,11 @@ from .comparison_routes import comparison_router
 from .analysis import Analyzer, SampleAnalyzer
 from .analysis_request import parse_analysis_query, validate_upload_headers
 from .compose_analysis import AnalysisExecutionError, ComposeAnalyzer
-from .measurements import MeasurementDatabaseError, MeasurementStore, load_selection, selected_result
+from .measurements import MeasurementDatabaseError, MeasurementStore, configured_database, load_selection, selected_result
+from .measurements_v3 import MeasurementStoreV3
+from .measurement_routes_v3 import measurement_router
 from .models import (
+    AnalysisResponseV3, MeasurementHistoryV3, BaselineSelectionV3,
     AnalysisError,
     AnalysisResponse,
     AnalysisResponseV2,
@@ -31,7 +35,10 @@ from .models import (
 from .storage import UploadError, VideoStore
 from .video import FFprobeValidator, VideoValidator
 
-logger = logging.getLogger("fatigue_analysis_api")
+logger = logging.getLogger("uvicorn.error")
+
+SAMPLE_USER_ID = "4f32397f6b1d4634bebe6a952e4cf989"
+SAMPLE_MEASUREMENT_ID = "f4cfb90109784af0b91862b2434ccd30"
 
 
 async def run_adapter(func, *args):
@@ -52,6 +59,8 @@ class Settings:
     data_dir: Path
     max_upload_bytes: int = 256 * 1024 * 1024
     ffprobe: str = "ffprobe"
+    db_purpose: str | None = None
+    db_schema: str | None = None
 
     def __post_init__(self):
         if self.max_upload_bytes <= 0:
@@ -61,8 +70,10 @@ class Settings:
     def from_env(cls) -> "Settings":
         return cls(
             data_dir=Path(os.environ.get("FF_API_DATA_DIR", "data")).resolve(),
-            max_upload_bytes=int(os.environ.get("FF_API_MAX_UPLOAD_BYTES", 256 * 1024 * 1024)),
+            max_upload_bytes=int(os.environ.get("API_MAX_UPLOAD_BYTES", 256 * 1024 * 1024)),
             ffprobe=os.environ.get("FF_API_FFPROBE", "ffprobe"),
+            db_purpose=os.environ.get("DB_PURPOSE", ""),
+            db_schema=os.environ.get("DB_SCHEMA", ""),
         )
 
 
@@ -73,30 +84,57 @@ def create_app(
 ) -> FastAPI:
     settings = settings or Settings.from_env()
     if analyzer is None:
-        mode = os.environ.get("FF_API_ANALYSIS_MODE", "sample")
+        mode = os.environ.get("FF_ANALYSIS_MODE", "sample")
         if mode == "sample":
             analyzer = SampleAnalyzer()
         elif mode == "real":
             analyzer = ComposeAnalyzer(
                 project_dir=Path(os.environ.get("FF_API_PROJECT_DIR", ".")),
-                data_dir=settings.data_dir, env=os.environ.get("FF_API_ENV", ""),
-                version=os.environ.get("FF_API_ANALYSIS_VERSION") or None,
-                pipeline=os.environ.get("FF_API_PIPELINE", ""),
-                timeout=float(os.environ.get("FF_API_STAGE_TIMEOUT", "600")),
-                compose_project=os.environ.get("FF_API_COMPOSE_PROJECT", "fatigue-analysis-kit"),
-                host_project_dir=os.environ.get("FF_API_HOST_PROJECT_DIR"),
-                openface_user=os.environ.get("FF_API_OPENFACE_USER") or None,
+                data_dir=settings.data_dir, env=os.environ.get("FF_ENV", ""),
+                version=os.environ.get("FF_ANALYSIS_VERSION") or None,
+                pipeline=os.environ.get("FF_PIPELINE", ""),
+                timeout=float(os.environ.get("API_STAGE_TIMEOUT", "600")),
+                compose_project=os.environ.get("DOCKER_COMPOSE_PROJECT", ""),
+                host_project_dir=os.environ.get("DOCKER_HOST_PROJECT_DIR"),
+                openface_user=os.environ.get("DOCKER_OPENFACE_USER") or None,
             )
         else:
-            raise ValueError("FF_API_ANALYSIS_MODE must be sample or real")
+            raise ValueError("FF_ANALYSIS_MODE must be sample or real")
     validator = validator or FFprobeValidator(settings.ffprobe)
     store = VideoStore(settings.data_dir, settings.max_upload_bytes)
-    measurements = MeasurementStore(settings.data_dir, analyzer.mode)
+    is_v3 = settings.db_schema == "v3"
+    store_class = MeasurementStoreV3 if is_v3 else MeasurementStore
+    measurements = store_class(settings.data_dir, analyzer.mode)
     allowed_pipelines = [analyzer.result_pipeline] if analyzer.mode == "real" else ["daily"]
     busy = asyncio.Lock()
-    app = FastAPI(title="Fatigue analysis API", version="0.1.0")
+    @asynccontextmanager
+    async def lifespan(_app):
+        load_selection()
+        if settings.db_purpose is not None:
+            path = configured_database(settings.data_dir, analyzer.mode, settings.db_purpose, settings.db_schema or "", expected_version=3 if is_v3 else 2)
+            measurements.select_existing(path)
+            logger.info("analysis_mode=%s db_purpose=%s db_schema=%s database=%s", analyzer.mode,
+                        settings.db_purpose, settings.db_schema, path.name)
+        yield
+
+    app = FastAPI(title="Fatigue analysis API", version="0.1.0", lifespan=lifespan)
+    @app.middleware("http")
+    async def log_request(request: Request, call_next):
+        path = request.url.path
+        if (is_v3 and path.startswith("/v2/")) or (not is_v3 and path.startswith("/v3/")):
+            return JSONResponse({"error": {"code": "API_DB_VERSION_MISMATCH",
+                                          "message": "接続中のDBではこのAPIバージョンを利用できません。",
+                                          "stage": "request", "detail": None}},
+                                status_code=409, headers={"Cache-Control": "no-store"})
+        response = await call_next(request)
+        route = request.scope.get("route")
+        logger.info("request method=%s route=%s status=%s", request.method,
+                    getattr(route, "path", "unmatched"), response.status_code)
+        return response
     v2_router = APIRouter(prefix="/v2")
     app.include_router(comparison_router(measurements))
+    app.include_router(comparison_router(measurements, v3=True))
+    v3_router = APIRouter(prefix="/v3")
 
     @app.get("/health")
     async def health():
@@ -123,6 +161,28 @@ def create_app(
         response.headers["Cache-Control"] = "no-store"
         return UserDirectory(users=measurements.list_users())
 
+    @v2_router.post("/sample-analyses", response_model=AnalysisResponseV2)
+    async def sample_analysis(delay_seconds: float = Query(default=0, ge=0, le=300)):
+        if analyzer.mode != "real":
+            return resource_error("SAMPLE_REQUIRES_REAL_DB", "実分析用DBを使用するモードで実行してください。", 409)
+        if not measurements.path.is_file():
+            return resource_error("SAMPLE_MEASUREMENT_NOT_FOUND", "サンプル測定が見つかりません。", 404)
+        labels = load_selection()
+        snapshot = await run_adapter(
+            lambda: measurements.get_measurement(SAMPLE_USER_ID, SAMPLE_MEASUREMENT_ID, selected_ids=list(labels))
+        )
+        if snapshot is None:
+            return resource_error("SAMPLE_MEASUREMENT_NOT_FOUND", "サンプル測定が見つかりません。", 404)
+        if any(value is None for value in snapshot.features.values()):
+            return resource_error("SAMPLE_FEATURES_MISSING", "サンプル測定の特徴量が不足しています。", 500)
+        await asyncio.sleep(delay_seconds)
+        response = AnalysisResponseV2(
+            analysis_id=snapshot.measurement_id, status="succeeded",
+            result=selected_result(snapshot.features, labels), metadata=snapshot.metadata,
+            measurement=snapshot.model_dump(include={"measurement_id", "user_id", "captured_at"}),
+        )
+        return JSONResponse(response.model_dump(mode="json"), headers={"X-Analysis-Mode": "sample", "Cache-Control": "no-store"})
+
     @v2_router.post("/users", response_model=UserIdentity, status_code=201)
     def register_user(registration: UserRegistration, response: Response):
         user = measurements.create_user(registration.name, registration.allow_duplicate)
@@ -146,9 +206,9 @@ def create_app(
         response.headers["Cache-Control"] = "no-store"
         return baseline
 
-    async def analyze(request: Request, *, v2: bool):
+    async def analyze(request: Request, *, v2: bool, v3: bool = False):
         analysis_id = uuid4().hex
-        response_type = AnalysisResponseV2 if v2 else AnalysisResponse
+        response_type = AnalysisResponseV3 if v3 else AnalysisResponseV2 if v2 else AnalysisResponse
         metadata = Metadata(
             analysis_version=analyzer.version,
             parameter_set_id=analyzer.parameter_set_id,
@@ -174,7 +234,7 @@ def create_app(
 
         try:
             pipeline, measurement = parse_analysis_query(
-                request.query_params, allowed_pipelines, analysis_id, v2=v2
+                request.query_params, allowed_pipelines, analysis_id, v2=v2, v3=v3
             )
         except UploadError as exc:
             return fail(exc.code, str(exc), exc.http_status, "request")
@@ -310,7 +370,46 @@ def create_app(
     async def analyze_v2(request: Request):
         return await analyze(request, v2=True)
 
+    @v3_router.get("/users", response_model=UserDirectory)
+    def list_users_v3(response: Response):
+        return list_users(response)
+
+    @v3_router.post("/users", response_model=UserIdentity, status_code=201)
+    def register_user_v3(registration: UserRegistration, response: Response):
+        return register_user(registration, response)
+
+    @v3_router.get("/users/{user_id}/measurements", response_model=MeasurementHistoryV3)
+    def measurement_history_v3(user_id: str, response: Response):
+        return measurement_history(user_id, response)
+
+    @v3_router.put("/users/{user_id}/baseline", response_model=BaselineSelectionV3)
+    def set_baseline_v3(user_id: str, baseline: BaselineSelection, response: Response):
+        result, tag = measurements.set_baseline_v3(user_id, baseline.measurement_id)
+        if result == "missing":
+            return resource_error("MEASUREMENT_NOT_FOUND", "指定された利用者の測定が見つかりません。", 404)
+        if result == "empty":
+            return resource_error("MEASUREMENT_FEATURES_EMPTY", "特徴量のない測定は基準に設定できません。", 400)
+        response.headers["Cache-Control"] = "no-store"
+        return BaselineSelectionV3(measurement_id=baseline.measurement_id, tag=tag)
+
+    @v3_router.post("/analyses", response_model=AnalysisResponseV3)
+    async def analyze_v3(request: Request):
+        return await analyze(request, v2=True, v3=True)
+
+    @v3_router.post("/sample-analyses", response_model=AnalysisResponseV3)
+    async def sample_analysis_v3(delay_seconds: float = Query(default=0, ge=0, le=300)):
+        import json
+        result = await sample_analysis(delay_seconds)
+        if result.status_code != 200:
+            return result
+        body = json.loads(result.body)
+        body["schema_version"] = "3.0"
+        body["measurement"]["tag"] = measurements.measurement_tag(SAMPLE_USER_ID, SAMPLE_MEASUREMENT_ID)
+        return JSONResponse(body, headers={"X-Analysis-Mode": "sample", "Cache-Control": "no-store"})
+
     app.include_router(v2_router)
+    app.include_router(v3_router)
+    app.include_router(measurement_router(measurements, resource_error))
     return app
 
 

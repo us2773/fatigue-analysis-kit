@@ -13,6 +13,13 @@ permissions:
 jobs:
   api:
     runs-on: ubuntu-latest
+    env:
+      FF_ANALYSIS_MODE: sample
+      DB_PURPOSE: sample
+      DB_SCHEMA: v2
+      API_SELECTED_FEATURES_VERSION: 261206_ddi
+      DOCKER_COMPOSE_PROJECT: fatigue-analysis-kit
+      FF_API_PROJECT_DIR: ${{ github.workspace }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -24,4 +31,4 @@ jobs:
       - run: python -m pip install './api[test]'
       - run: python -m pytest api/tests -q
       - run: docker compose -f compose.api.yaml config --quiet
-      - run: FF_API_ENV=ci FF_API_PIPELINE=extract_all_features FF_API_HOST_PROJECT_DIR="$PWD" docker compose -f compose.yaml -f compose.api.yaml -f compose.real.yaml config --quiet
+      - run: FF_ENV=ci FF_PIPELINE=extract_all_features DOCKER_HOST_PROJECT_DIR="$PWD" docker compose -f compose.yaml -f compose.api.yaml -f compose.real.yaml config --quiet

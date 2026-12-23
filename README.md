@@ -29,7 +29,7 @@ git submodule update --init --recursive
 ## 準備と実行
 
 ```bash
-export STACK_UID=$(id -u) STACK_GID=$(id -g)
+export DOCKER_UID=$(id -u) DOCKER_GID=$(id -g)
 mkdir -p data/01_raw/movie data/01_raw/metadata_csv
 docker compose build kedro
 docker compose pull openface

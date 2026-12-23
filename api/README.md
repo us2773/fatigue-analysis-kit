@@ -1,31 +1,52 @@
 # 動画受信・分析API
 
-既定の`sample`モードでは、動画を受信・保存し、動画ストリームを確認してから
+`sample`モードでは、動画を受信・保存し、動画ストリームを確認してから
 固定のサンプルJSONを返します（2.18はサンプル値）。
 `real`モードを指定すると、Compose経由で実際のffspaceを順次実行します。
 
 ## 起動
 
-Python 3.11以上とFFmpegの`ffprobe`が必要です。Docker版にはffprobeを含めています。
-リポジトリのルートで次を実行します。
+サーバ運用ではリポジトリの `.env` に `FF_ANALYSIS_MODE` (`real` / `sample`)、
+`DB_PURPOSE`、`DB_SCHEMA`、公開アドレスと `API_PORT` を指定し、
+PowerShellで `./scripts/start-real-api.ps1` を実行します。処理はフォアグラウンドで動き、
+Ctrl+C で停止します。アクセスのメソッド、ルート、HTTPステータスをログ出力します
+（クエリ文字列は記録しません）。`-NoBuild` はビルドを省略、`-Config` は起動予定の設定を表示します。
+
+DBは `data/10_measurements/<用途>/<スキーマ>/` 内に `.sqlite3`、`.sqlite`、`.db` の
+ファイルをちょうど1つ置きます。sampleモードの用途は `sample`、realでは `sample` 以外を
+明示します。名前には英数字、`_`、`-` を使用します。DB未配置、複数配置、不正な組み合わせ、
+未対応スキーマでは起動しません。既存 `data/10_measurements/measurements_v2.sqlite3` を
+利用する場合はサーバを停止してバックアップし、例えば `lab/v2/` に移して `.env` で指定します。
+ファイルの移動は自動実行しません。
+
+空のDBを明示的に新規作成する場合、APIをインストールしたPython環境で以下を実行します。
+`--schema` は作成するDBの構造とディレクトリ名を指定します。対応値は `v1`、`v2` で、
+現行APIが利用できるのは `v2` です。既存DBが同じディレクトリにあれば作成を拒否します。
+
+```powershell
+python -m fatigue_analysis_api.database_admin --data-dir data --purpose sample --schema v2
+```
+
+Linux等でDocker Composeを直接使う場合も `.env` とDBを準備し、realモードでは
+3つのComposeファイルを指定します。
 
 ```bash
-export STACK_UID=$(id -u) STACK_GID=$(id -g)
-mkdir -p data/01_raw/movie
-docker compose -f compose.api.yaml up --build api
+docker compose --env-file .env --project-name fatigue-analysis-kit -f compose.yaml -f compose.api.yaml -f compose.real.yaml up --build api
 ```
 
 初期設定では`http://127.0.0.1:8000`から接続できます。研究室LANの別PCから使う場合は、
-サーバ上で`FF_API_HOST=0.0.0.0`を設定して同じコマンドで起動し、サーバのLANアドレスへ接続します。
+`.env` で`API_HOST=0.0.0.0`を設定して起動し、サーバのLANアドレスへ接続します。
 認証・HTTPSを実装する前の、研究室内の疎通確認用です。
 
 Dockerを使わない開発用の起動方法は次の通りです。ffprobeは別途インストールしてPATHへ追加してください。
+環境変数 `FF_ANALYSIS_MODE`、`DB_PURPOSE`、`DB_SCHEMA`、`API_SELECTED_FEATURES_VERSION` も設定してください。
 
 ```bash
 python -m venv .venv-api
 # Linux/macOS: source .venv-api/bin/activate
 # Windows PowerShell: .\.venv-api\Scripts\Activate.ps1
 python -m pip install -e './api[test]'
+export FF_ANALYSIS_MODE=sample DB_PURPOSE=sample DB_SCHEMA=v2 API_SELECTED_FEATURES_VERSION=261206_ddi
 python -m uvicorn fatigue_analysis_api.app:app --host 127.0.0.1 --port 8000 --workers 1 --no-access-log
 ```
 
@@ -113,7 +134,7 @@ ffprobeによる確認は、動画ストリームと幅・高さが読み取れ�
 起動と同じデータディレクトリ・分析モードで利用者を登録します。以下は開発用の例です。
 
 ```bash
-python -m fatigue_analysis_api.measurements --data-dir data --mode sample u01 '利用者A'
+python -m fatigue_analysis_api.measurements --data-dir data --mode sample --purpose sample --schema v2 u01 '利用者A'
 ```
 
 Dockerで起動した場合は、同じCompose設定の `exec api` で上記モジュールを実行します。`--data-dir` と `--mode` を省くと、APIと同じ環境変数を参照します。
@@ -139,7 +160,7 @@ v2の分析応答は `schema_version: "2.0"` で、保存された測定の `mea
 
 利用者登録で同じ表示名がすでにある場合は HTTP 409 / `USER_NAME_EXISTS` を返します。別人であることを確認して登録する場合は、JSONに `"allow_duplicate": true` を指定します。既存の利用者IDを指定する登録や表示名の更新には、上記のサーバー用コマンドを使います。
 
-分析に成功した測定をSQLiteに保存します。第2版のDBは実分析が `data/10_measurements/measurements_v2.sqlite3`、サンプルが `sample_v2.sqlite3` です。各モードの初回利用時に、新しいDBを作り、同じディレクトリの旧DB（`measurements.sqlite3` または `sample.sqlite3`）があれば利用者IDと名前をコピーします。旧DBはそのまま残り、新DBの測定履歴と基準表情は空から始まります。
+分析に成功した測定を、明示的に選択したSQLite DBに保存します。旧DBの自動作成・移行は通常のサーバ起動では行いません。
 
 `measurements` に測定と分析条件、`measurement_features` に測定ID・特徴量ID・値を同じトランザクションで登録します。実分析では各AUのトレンド平均・分散・ピーク頻度を全件保存し、算出不能な値はNULLとします。成功・部分成功は従来どおり選定特徴量で判定し、成功した測定だけを登録します。比較用の取得時には、その時点の選定マップにあるIDで明細を検索します。
 
@@ -154,9 +175,9 @@ v2の分析応答は `schema_version: "2.0"` で、保存された測定の `mea
 | サーバ環境変数 | 既定値 | 用途 |
 | --- | --- | --- |
 | `FF_API_DATA_DIR` | 作業ディレクトリの`data`（Docker内は`/data`） | 動画と測定結果DBの保存先 |
-| `FF_API_MAX_UPLOAD_BYTES` | `268435456`（256 MiB） | 動画本体の上限。Content-Lengthなしでも適用 |
+| `API_MAX_UPLOAD_BYTES` | `268435456`（256 MiB） | 動画本体の上限。Content-Lengthなしでも適用 |
 | `FF_API_FFPROBE` | `ffprobe` | ffprobe実行ファイルのパス。Docker版では変更不要 |
-| `FF_API_HOST` | `127.0.0.1` | Composeでの公開先アドレス |
+| `API_HOST` | `127.0.0.1` | Composeでの公開先アドレス |
 
 - 保存が途中で失敗したデータや、動画確認に失敗したファイルは削除します。
 - 分析と応答生成が成功した動画は`data/01_raw/processed_movie/`へ、動画確認後の分析失敗は`data/01_raw/failed_movie/`へ移します。元動画を保管し、移動先の同名ファイルは上書きしません。
@@ -176,11 +197,13 @@ APIのPython環境には `pip install -e './api' python-dotenv` でこのAPIと�
 ホストでPythonを直接起動するときは、Git管理外の `.env` に次の設定を置きます。
 
 ```dotenv
-FF_API_ANALYSIS_MODE=real
+FF_ANALYSIS_MODE=real
 FF_API_PROJECT_DIR=C:/path/to/fatigue-analysis-kit
 FF_API_DATA_DIR=C:/path/to/fatigue-analysis-kit/data
-FF_API_ENV=<分析設定フォルダ名>
-FF_API_PIPELINE=extract_all_features
+FF_ENV=<分析設定フォルダ名>
+FF_PIPELINE=extract_all_features
+API_SELECTED_FEATURES_VERSION=261206_ddi
+DOCKER_COMPOSE_PROJECT=fatigue-analysis-kit
 ```
 
 ```powershell
@@ -195,8 +218,9 @@ python -m uvicorn fatigue_analysis_api.app:app --env-file .env --host 127.0.0.1 
 
 APIコンテナにはDocker CLIとComposeプラグインを含めています。
 `compose.yaml` と同じ場所にGit管理外の `.env` を置きます。初回は `.env.example` をコピーして編集できます。
-`FF_API_ENV` は採用した分析設定フォルダ、`FF_API_HOST_PROJECT_DIR` は **そのチェックアウトのDockerホスト上の絶対パス**、
-`FF_API_HOST` は公開アドレスです。UbuntuやWSLでは `STACK_UID`、`STACK_GID`、`FF_API_DOCKER_GID` もホストの値に合わせます。
+`FF_ENV` は採用した分析設定フォルダ、`DOCKER_HOST_PROJECT_DIR` は **そのチェックアウトのDockerホスト上の絶対パス**、
+`API_HOST` は公開アドレスです。UbuntuやWSLでは `DOCKER_UID`、`DOCKER_GID`、`DOCKER_SOCKET_GID` もホストの値に合わせます。
+`API_SELECTED_FEATURES_VERSION` と、実分析時の `DOCKER_COMPOSE_PROJECT` は省略できません。旧設定名は使用できないため、既存の `.env` も新しい名前に変更してください。
 
 Windowsでは次を実行します。
 
@@ -211,7 +235,7 @@ bash scripts/start-real-api.sh
 ```
 
 次回起動時のAPI設定を表示するときは `-Config` または `--config`、取得とビルドを省き既存イメージで起動するときは `-NoBuild` または `--no-build` を指定します。
-スクリプトはComposeへ `.env` を指定し、呼び出し元の `FF_API_*` と `STACK_*` を起動設定に引き継ぎません。
+スクリプトはComposeへ `.env` を指定し、対象の設定環境変数を呼び出し元から起動設定に引き継ぎません。
 この構成のAPIはホストのDockerソケットにアクセスできるため、既存の信頼できる
 利用範囲で運用してください。ffspaceをAPIと並行して手動起動しないでください。
 既に別のAPIが8000番で起動している場合は、既存サービスを適切に切り替えてから起動します。
@@ -220,17 +244,17 @@ bash scripts/start-real-api.sh
 
 HTTP 500 / `ANALYSIS_FAILED` で `error.stage=au_extraction` の場合は、`data/02_intermediate/api_runs/<analysis_id>.au_extraction.log` を開きます。`Could not find CEN patch experts` が出て、対象のモデルファイルがイメージ内にある場合は、OpenFaceの実行ユーザーが読み取れるか確認します。
 
-開発環境でモデルの権限が原因と確認できた場合は、一時的にサーバーのGit管理外の `.env` に `FF_API_OPENFACE_USER=0:0` を設定できます。Docker版では一括起動スクリプトの `-NoBuild` / `--no-build` で設定を反映します。ホストで直接起動した場合は、`--env-file .env` を指定してAPIを起動し直します。本番の非root対応は [モデル権限の修正タスク](https://app.notion.com/p/42b864fc29e68192b947ca5dc01a500e) で扱います。
+開発環境でモデルの権限が原因と確認できた場合は、一時的にサーバーのGit管理外の `.env` に `DOCKER_OPENFACE_USER=0:0` を設定できます。Docker版では一括起動スクリプトの `-NoBuild` / `--no-build` で設定を反映します。ホストで直接起動した場合は、`--env-file .env` を指定してAPIを起動し直します。本番の非root対応は [モデル権限の修正タスク](https://app.notion.com/p/42b864fc29e68192b947ca5dc01a500e) で扱います。
 
 ### 実行内容と結果の識別
 
 - 実分析のv2は `select_movie` → 選択動画名の照合 → OpenFace → `extract_all_features` の順です。実行マニフェストが指す最終出力 `integrated_feature` の版と動画IDを確認して保存し、選定マップのIDでDBから取得した値をマップ順に返します。
-- v1も OpenFace の後に `extract_all_features` を実行し、API 側で選定とレスポンス生成を行います。特徴量算出のPipelineは `.env` の `FF_API_PIPELINE` を正本とし、実行・応答・DB保存に同じ名前を使います。上記は `extract_all_features` を指定した場合です。互換性のためリクエストの `pipeline` は任意項目として受理しますが、値を無視します。Tkinterは送信しません。
+- v1も OpenFace の後に `extract_all_features` を実行し、API 側で選定とレスポンス生成を行います。特徴量算出のPipelineは `.env` の `FF_PIPELINE` を正本とし、実行・応答・DB保存に同じ名前を使います。上記は `extract_all_features` を指定した場合です。互換性のためリクエストの `pipeline` は任意項目として受理しますが、値を無視します。Tkinterは送信しません。
 - 現行のOpenFaceスクリプトとの整合性のため、環境の入力・一時・AU結果ディレクトリは共通の標準パスを使います。AUモデルは採用環境の`openface.au_model`を使います。
 - 工程別ログと出力マニフェストは`data/02_intermediate/api_runs/`にあります。
-- `FF_API_STAGE_TIMEOUT`は1工程あたりの上限秒数（既定600）です。超過時はそのリクエスト固有名のコンテナを停止・除去します。停止を確認できなければ入力を残し、次の受付を拒否します。`ANALYSIS_STOP_UNCONFIRMED`の際は残存コンテナを確認してから復旧してください。
-- `parameter_set_id` はKedroに渡した `FF_API_ENV` を保存・返却します。`FF_API_PARAMETER_SET_ID` は使用しません。`analysis_version` は引き続き `FF_API_ANALYSIS_VERSION`（未指定時null）です。過去レコードを現在の設定で自動補正することはありません。実行マニフェストで裏付けられる場合のみ個別に補正します。比較時の `analysis_version` 欠損警告は出さず、両測定で指定済みの値が異なる場合だけ警告します。
-- 実分析は `FF_API_PIPELINE` が必須です。Pipelineを更新する場合も、最終出力が版付きの `integrated_feature` である契約を維持してください。サンプルモードは従来どおり `daily` です。
+- `API_STAGE_TIMEOUT`は1工程あたりの上限秒数（既定600）です。超過時はそのリクエスト固有名のコンテナを停止・除去します。停止を確認できなければ入力を残し、次の受付を拒否します。`ANALYSIS_STOP_UNCONFIRMED`の際は残存コンテナを確認してから復旧してください。
+- `parameter_set_id` はKedroに渡した `FF_ENV` を保存・返却します。`FF_API_PARAMETER_SET_ID` は使用しません。`analysis_version` は引き続き `FF_ANALYSIS_VERSION`（未指定時null）です。過去レコードを現在の設定で自動補正することはありません。実行マニフェストで裏付けられる場合のみ個別に補正します。比較時の `analysis_version` 欠損警告は出さず、両測定で指定済みの値が異なる場合だけ警告します。
+- 実分析は `FF_PIPELINE` が必須です。Pipelineを更新する場合も、最終出力が版付きの `integrated_feature` である契約を維持してください。サンプルモードは従来どおり `daily` です。
 
 `app.py`が通信、`storage.py`が受信ファイルの保存、`video.py`が動画確認、`analysis.py`が分析アダプター、
 `models.py`がレスポンスの型を担当します。

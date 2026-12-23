@@ -133,3 +133,25 @@ class MeasurementComparisons(Contract):
     previous: ComparisonResult | None
     baseline: ComparisonResult | None
     advise: str | None
+
+
+class MeasurementSummaryV3(MeasurementSummary):
+    tag: str | None = None
+
+
+class MeasurementReferenceV3(MeasurementReference):
+    tag: str | None = None
+
+
+class AnalysisResponseV3(AnalysisResponse):
+    schema_version: Literal["3.0"] = "3.0"
+    measurement: MeasurementReferenceV3 | None = None
+
+
+class MeasurementHistoryV3(Contract):
+    measurements: list[MeasurementSummaryV3]
+    baseline_measurement_id: str | None
+
+
+class BaselineSelectionV3(BaselineSelection):
+    tag: str | None = None

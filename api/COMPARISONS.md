@@ -19,7 +19,7 @@ metadataには `selection_version` と `warnings` を必ず返す。pipeline、p
 
 ## システム側の選定設定
 
-`api/config/selected_features_map/<version>/selected_features_map.yaml` を人間が作成する。`FF_SELECTED_FEATURES_VERSION` で指定し、既定は `261206_ddi`（説明対象の9特徴量）。`261101_ddi` は以前の21特徴量で、説明文がないためdescribeはnull。実験の成果物の自動採用は行わない。APIは実験内部YAMLを参照しない。
+`api/config/selected_features_map/<version>/selected_features_map.yaml` を人間が作成する。`API_SELECTED_FEATURES_VERSION` は必須。`261206_ddi` は説明対象の9特徴量、`261101_ddi` は以前の21特徴量で、説明文がないためdescribeはnull。実験の成果物の自動採用は行わない。APIは実験内部YAMLを参照しない。
 
 旧 `FF_SELECTED_FEATURES_MAP` は廃止。設定されていればエラーとなる。バージョン名は6桁日付とアンダースコアに続く英数字・ハイフン・アンダースコア。ファイルパスは受け付けない。全バージョンをGit管理する。FF_API_PROJECT_DIRはプロジェクトルートであり、マップファイルの任意パス指定ではない。
 
@@ -29,4 +29,4 @@ metadataには `selection_version` と `warnings` を必ず返す。pipeline、p
 
 ## 検証
 
-`python -m pytest api/tests -q` でAPIと純粋関数を確認。`python -m pytest tests/test_comparison_feature_contract.py -q` は実際のextract_all_features Pipelineをcleansed_openface_timeseriesから実行し、全選定マップのIDをintegrated_featureの列と照合する。OpenFace・動画・本番DBは不要。Kedro、kedro-datasets、pandas、numpy、scipy、statsmodels等の実験テスト依存が必要。ノードの置換や本番設定ファイルへの書き込みは行わない。
+`API_SELECTED_FEATURES_VERSION=261206_ddi` を環境変数に設定して `python -m pytest api/tests -q` でAPIと純粋関数を確認。`python -m pytest tests/test_comparison_feature_contract.py -q` は実際のextract_all_features Pipelineをcleansed_openface_timeseriesから実行し、全選定マップのIDをintegrated_featureの列と照合する。OpenFace・動画・本番DBは不要。Kedro、kedro-datasets、pandas、numpy、scipy、statsmodels等の実験テスト依存が必要。ノードの置換や本番設定ファイルへの書き込みは行わない。
