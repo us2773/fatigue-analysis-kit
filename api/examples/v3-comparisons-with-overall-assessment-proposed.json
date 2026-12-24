@@ -1,0 +1,177 @@
+{
+  "measurement_id": "example-current",
+  "previous": {
+    "status": "succeeded",
+    "reference": {
+      "measurement_id": "example-previous",
+      "captured_at": "2026-12-23T09:00:00+09:00"
+    },
+    "target": {
+      "measurement_id": "example-current",
+      "captured_at": "2026-12-24T09:00:00+09:00"
+    },
+    "features": [
+      {
+        "id": "AU02_trend_mean",
+        "label": "AU02 トレンド平均",
+        "reference": 1.0,
+        "target": 2.0,
+        "difference": 1.0,
+        "describe": "前回より、かなり眉の外側が上がっています。"
+      },
+      {
+        "id": "AU04_trend_mean",
+        "label": "AU04 トレンド平均",
+        "reference": 1.0,
+        "target": 2.0,
+        "difference": 1.0,
+        "describe": "前回より、かなり眉が下がり、眉間にしわが寄っています。"
+      },
+      {
+        "id": "AU05_trend_mean",
+        "label": "AU05 トレンド平均",
+        "reference": -1.0,
+        "target": -2.0,
+        "difference": -1.0,
+        "describe": "前回より、かなり上まぶたが下がっています。"
+      },
+      {
+        "id": "AU14_trend_mean",
+        "label": "AU14 トレンド平均",
+        "reference": 0.0,
+        "target": 1.0,
+        "difference": 1.0,
+        "describe": "前回より、かなり口角の周りが引き締まっています。"
+      },
+      {
+        "id": "AU15_trend_mean",
+        "label": "AU15 トレンド平均",
+        "reference": 0.0,
+        "target": 1.0,
+        "difference": 1.0,
+        "describe": "前回より、かなり口角が下がっています。"
+      },
+      {
+        "id": "AU17_trend_mean",
+        "label": "AU17 トレンド平均",
+        "reference": 0.0,
+        "target": 0.0,
+        "difference": 0.0,
+        "describe": null
+      },
+      {
+        "id": "AU45_trend_mean",
+        "label": "AU45 トレンド平均",
+        "reference": 0.0,
+        "target": 0.0,
+        "difference": 0.0,
+        "describe": null
+      },
+      {
+        "id": "AU45_peakfreq",
+        "label": "AU45 ピーク頻度",
+        "reference": 0.0,
+        "target": 0.0,
+        "difference": 0.0,
+        "describe": null
+      }
+    ],
+    "summary": null,
+    "error": null,
+    "metadata": {
+      "selection_version": "261217_demo",
+      "warnings": []
+    }
+  },
+  "baseline": {
+    "status": "succeeded",
+    "reference": {
+      "measurement_id": "example-baseline",
+      "captured_at": "2026-12-22T09:00:00+09:00"
+    },
+    "target": {
+      "measurement_id": "example-current",
+      "captured_at": "2026-12-24T09:00:00+09:00"
+    },
+    "features": [
+      {
+        "id": "AU02_trend_mean",
+        "label": "AU02 トレンド平均",
+        "reference": 0.0,
+        "target": 2.0,
+        "difference": 2.0,
+        "describe": "普段と比べて、かなり眉の外側が上がっています。"
+      },
+      {
+        "id": "AU04_trend_mean",
+        "label": "AU04 トレンド平均",
+        "reference": 0.0,
+        "target": 2.0,
+        "difference": 2.0,
+        "describe": "普段と比べて、かなり眉が下がり、眉間にしわが寄っています。"
+      },
+      {
+        "id": "AU05_trend_mean",
+        "label": "AU05 トレンド平均",
+        "reference": 0.0,
+        "target": -2.0,
+        "difference": -2.0,
+        "describe": "普段と比べて、かなり上まぶたが下がっています。"
+      },
+      {
+        "id": "AU14_trend_mean",
+        "label": "AU14 トレンド平均",
+        "reference": 0.0,
+        "target": 1.0,
+        "difference": 1.0,
+        "describe": "普段と比べて、かなり口角の周りが引き締まっています。"
+      },
+      {
+        "id": "AU15_trend_mean",
+        "label": "AU15 トレンド平均",
+        "reference": 0.0,
+        "target": 1.0,
+        "difference": 1.0,
+        "describe": "普段と比べて、かなり口角が下がっています。"
+      },
+      {
+        "id": "AU17_trend_mean",
+        "label": "AU17 トレンド平均",
+        "reference": 0.0,
+        "target": 0.0,
+        "difference": 0.0,
+        "describe": null
+      },
+      {
+        "id": "AU45_trend_mean",
+        "label": "AU45 トレンド平均",
+        "reference": 0.0,
+        "target": 0.0,
+        "difference": 0.0,
+        "describe": null
+      },
+      {
+        "id": "AU45_peakfreq",
+        "label": "AU45 ピーク頻度",
+        "reference": 0.0,
+        "target": 0.0,
+        "difference": 0.0,
+        "describe": null
+      }
+    ],
+    "summary": null,
+    "error": null,
+    "metadata": {
+      "selection_version": "261217_demo",
+      "warnings": []
+    }
+  },
+  "advise": null,
+  "overall_assessment": {
+    "message": "いつもよりかなり疲れて見えるよ",
+    "description": "元気そうに見えた以前の表情より、疲れて見える特徴がたくさん現れています。",
+    "changed_feature_count": 5,
+    "previous_changed_feature_count": 3,
+    "comparison_to_previous": "more"
+  }
+}

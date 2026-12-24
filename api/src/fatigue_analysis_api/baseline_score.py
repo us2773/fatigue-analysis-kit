@@ -21,11 +21,11 @@ class Snapshot:
 
 @dataclass(frozen=True)
 class OverallAssessment:
-    count: int
+    changed_feature_count: int
     message: str
     description: str
-    previous_count: int | None
-    trend: Literal["increased", "decreased", "unchanged"] | None
+    previous_changed_feature_count: int | None
+    comparison_to_previous: Literal["more", "fewer", "same"] | None
 
 
 def _rules(selection: Selection) -> tuple[Rule, ...]:
@@ -116,10 +116,11 @@ def assess_measurement(
 
     current_count = count(current)
     previous_count = count(previous) if previous is not None and _complete(previous, rules) else None
-    trend = None
+    comparison_to_previous = None
     if previous_count is not None:
-        trend = ("increased" if current_count > previous_count else
-                 "decreased" if current_count < previous_count else "unchanged")
+        comparison_to_previous = ("more" if current_count > previous_count else
+                                  "fewer" if current_count < previous_count else "same")
     assessment = next(item for item in selection.overall_assessments
                       if item.min <= current_count <= item.max)
-    return OverallAssessment(current_count, assessment.message, assessment.description, previous_count, trend)
+    return OverallAssessment(current_count, assessment.message, assessment.description,
+                             previous_count, comparison_to_previous)

@@ -1,10 +1,14 @@
+import json
+from dataclasses import asdict
 from datetime import datetime, timedelta, timezone
 from itertools import permutations
+from pathlib import Path
 
 import pytest
 import yaml
 
 from fatigue_analysis_api.baseline_score import Snapshot, assess_measurement, select_baseline
+from fatigue_analysis_api.models import MeasurementComparisons
 from fatigue_analysis_api.selection import Selection, load_map
 
 
@@ -65,7 +69,7 @@ def test_feature_specific_threshold_is_respected():
     selection = Selection(version="261217_test", selected_features=rules, overall_assessments=ranges())
     baseline = snapshot("base", [0] * 8)
     current = snapshot("current", [.1] * 4 + [.10001] * 4, 2)
-    assert assess_measurement(baseline, current, None, selection).count == 4
+    assert assess_measurement(baseline, current, None, selection).changed_feature_count == 4
 
 
 @pytest.mark.parametrize("count,level", [(0, 0), (2, 0), (3, 1), (4, 1),
@@ -75,18 +79,20 @@ def test_score_boundaries_and_tired_direction(selection, count, level):
     values = [1 if i < count else 0 for i in range(7)] + [-1 if count == 8 else 0]
     current = snapshot("current", values, 2)
     result = assess_measurement(baseline, current, None, selection)
-    assert (result.count, result.message, result.description, result.previous_count, result.trend) == (
+    assert (result.changed_feature_count, result.message, result.description,
+            result.previous_changed_feature_count, result.comparison_to_previous) == (
         count, f"level-{level}", f"description-{level}", None, None)
 
 
-@pytest.mark.parametrize("previous_count,current_count,trend", [(2, 4, "increased"),
-    (5, 3, "decreased"), (4, 4, "unchanged")])
-def test_previous_and_current_use_same_baseline(selection, previous_count, current_count, trend):
+@pytest.mark.parametrize("previous_count,current_count,comparison", [(2, 4, "more"),
+    (5, 3, "fewer"), (4, 4, "same")])
+def test_previous_and_current_use_same_baseline(selection, previous_count, current_count, comparison):
     baseline = snapshot("base", [5] * 8)
     previous = snapshot("previous", [6 if i < previous_count else 5 for i in range(7)] + [5], 2)
     current = snapshot("current", [6 if i < current_count else 5 for i in range(7)] + [5], 3)
     result = assess_measurement(baseline, current, previous, selection)
-    assert (result.count, result.previous_count, result.trend) == (current_count, previous_count, trend)
+    assert (result.changed_feature_count, result.previous_changed_feature_count,
+            result.comparison_to_previous) == (current_count, previous_count, comparison)
 
 
 def test_missing_baseline_current_and_previous(selection):
@@ -96,7 +102,8 @@ def test_missing_baseline_current_and_previous(selection):
     assert assess_measurement(missing, good, None, selection) is None
     assert assess_measurement(good, missing, None, selection) is None
     result = assess_measurement(good, good, missing, selection)
-    assert result.count == 0 and result.previous_count is None and result.trend is None
+    assert (result.changed_feature_count == 0 and result.previous_changed_feature_count is None
+            and result.comparison_to_previous is None)
 
 
 def test_rejects_cross_user_duplicate_and_invalid_configuration(selection):
@@ -122,7 +129,7 @@ def test_current_system_selection_is_compatible():
     two = Snapshot("two", "u", datetime.now(timezone.utc), features)
     assert select_baseline([two, one], selected) == one
     result = assess_measurement(one, two, one, selected)
-    assert result.count == 0
+    assert result.changed_feature_count == 0
     assert result.message == "元気そうに見えるよ！"
     assert "ほとんど現れていません" in result.description
 
@@ -138,7 +145,7 @@ def test_variable_feature_counts_and_configured_number_of_assessments(feature_co
     current = snapshot("current", [1] * feature_count, 2)
     assert select_baseline([current, baseline], selected) == baseline
     result = assess_measurement(baseline, current, None, selected)
-    assert (result.count, result.message, result.description) == (feature_count, "changed", "some")
+    assert (result.changed_feature_count, result.message, result.description) == (feature_count, "changed", "some")
 
 
 def test_baseline_uses_only_selected_features():
@@ -198,5 +205,26 @@ def test_loaded_map_changes_feature_count_ranges_and_messages(tmp_path, monkeypa
         current = snapshot("current", [1] * count, 2)
         assert select_baseline([current, baseline], selection) == baseline
         assessment = assess_measurement(baseline, current, None, selection)
-        assert (assessment.count, assessment.message, assessment.description) == (
+        assert (assessment.changed_feature_count, assessment.message, assessment.description) == (
             count, f"message-{count}", f"description-{count}")
+
+
+def test_proposed_response_example_preserves_existing_shape_and_matches_assessment():
+    path = Path(__file__).parents[1] / "examples/v3-comparisons-with-overall-assessment-proposed.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    original_fields = {key: value for key, value in data.items() if key != "overall_assessment"}
+    MeasurementComparisons.model_validate(original_fields)
+    baseline_comparison = data["baseline"]
+    previous_comparison = data["previous"]
+
+    def from_comparison(comparison, side):
+        measurement = comparison[side]
+        features = {feature["id"]: feature[side] for feature in comparison["features"]}
+        return Snapshot(measurement["measurement_id"], "example-user",
+                        datetime.fromisoformat(measurement["captured_at"]), features)
+
+    baseline = from_comparison(baseline_comparison, "reference")
+    current = from_comparison(baseline_comparison, "target")
+    previous = from_comparison(previous_comparison, "reference")
+    assert current == from_comparison(previous_comparison, "target")
+    assert asdict(assess_measurement(baseline, current, previous, load_map("261217_demo"))) == data["overall_assessment"]
