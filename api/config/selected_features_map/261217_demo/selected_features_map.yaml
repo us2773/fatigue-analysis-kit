@@ -1,5 +1,22 @@
 previous: 前回より
 baseline: 普段と比べて
+overall_assessments:
+- min: 0
+  max: 2
+  message: 元気そうに見えるよ！
+  description: 元気そうに見えた以前の表情より、疲れて見える特徴はほとんど現れていません。
+- min: 3
+  max: 4
+  message: いつもより疲れて見えるよ
+  description: 元気そうに見えた以前の表情より、疲れて見える特徴がいくつか現れています。
+- min: 5
+  max: 6
+  message: いつもよりかなり疲れて見えるよ
+  description: 元気そうに見えた以前の表情より、疲れて見える特徴がたくさん現れています。
+- min: 7
+  max: 8
+  message: 大丈夫？いつもより相当疲れて見えるよ…
+  description: 元気そうに見えた以前の表情より、疲れて見える特徴がすごくたくさん現れています。
 selected_features:
 - id: AU02_trend_mean
   label: AU02 トレンド平均

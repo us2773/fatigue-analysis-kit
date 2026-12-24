@@ -1,4 +1,4 @@
-"""Pure baseline selection and relative feature-count scoring.
+"""Pure baseline selection and relative feature-count assessment.
 
 This module does not read or update stored measurements or expose an API.
 """
@@ -20,20 +20,18 @@ class Snapshot:
 
 
 @dataclass(frozen=True)
-class Score:
+class OverallAssessment:
     count: int
-    # 0: 0-2, 1: 3-4, 2: 5-6, 3: 7-8. Wording belongs to the UI.
-    level: int
+    message: str
+    description: str
     previous_count: int | None
     trend: Literal["increased", "decreased", "unchanged"] | None
 
 
 def _rules(selection: Selection) -> tuple[Rule, ...]:
     rules = selection.selected_features
-    if len(rules) != 8:
-        raise ValueError("Baseline scoring requires exactly eight selected features")
     if any(rule.tired_dir not in ("up", "down") for rule in rules):
-        raise ValueError("Baseline scoring requires an up or down direction")
+        raise ValueError("Baseline selection requires an up or down direction")
     return rules
 
 
@@ -91,14 +89,16 @@ def select_baseline(snapshots: Sequence[Snapshot], selection: Selection) -> Snap
     return min(eligible, key=lambda item: (-wins[item.measurement_id], item.captured_at, item.measurement_id))
 
 
-def score_measurement(
+def assess_measurement(
     baseline: Snapshot | None,
     current: Snapshot,
     previous: Snapshot | None,
     selection: Selection,
-) -> Score | None:
+) -> OverallAssessment | None:
     """Count tired-direction changes relative to the same pre-update baseline."""
     rules = _rules(selection)
+    if selection.overall_assessments is None:
+        raise ValueError("Overall assessment ranges are not configured")
     # Baseline and previous may refer to the same measurement; check each identity once.
     snapshots = [item for item in (baseline, current, previous) if item is not None]
     by_id: dict[str, Snapshot] = {}
@@ -120,5 +120,6 @@ def score_measurement(
     if previous_count is not None:
         trend = ("increased" if current_count > previous_count else
                  "decreased" if current_count < previous_count else "unchanged")
-    level = 0 if current_count <= 2 else 1 if current_count <= 4 else 2 if current_count <= 6 else 3
-    return Score(current_count, level, previous_count, trend)
+    assessment = next(item for item in selection.overall_assessments
+                      if item.min <= current_count <= item.max)
+    return OverallAssessment(current_count, assessment.message, assessment.description, previous_count, trend)

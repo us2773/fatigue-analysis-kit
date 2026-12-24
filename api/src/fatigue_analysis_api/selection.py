@@ -29,10 +29,27 @@ class Rule(BaseModel):
         return self
 
 
+class OverallAssessmentRange(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    min: int = Field(ge=0, strict=True)
+    max: int = Field(ge=0, strict=True)
+    message: str = Field(min_length=1)
+    description: str = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def valid(self):
+        if self.min > self.max:
+            raise ValueError("Assessment range minimum exceeds maximum")
+        if not self.message.strip() or not self.description.strip():
+            raise ValueError("Assessment message and description must not be blank")
+        return self
+
+
 class Selection(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
     version: str
     selected_features: tuple[Rule, ...]
+    overall_assessments: tuple[OverallAssessmentRange, ...] | None = None
     previous: str = "前回より"
     baseline: str = "普段と比べて"
 
@@ -41,6 +58,14 @@ class Selection(BaseModel):
         ids = [r.id for r in self.selected_features]
         if not ids or len(ids) != len(set(ids)):
             raise ValueError("Selection must have unique, nonempty IDs")
+        if self.overall_assessments is not None:
+            expected = 0
+            for assessment in sorted(self.overall_assessments, key=lambda item: item.min):
+                if assessment.min != expected:
+                    raise ValueError("Assessment ranges must not overlap or have gaps")
+                expected = assessment.max + 1
+            if expected != len(ids) + 1:
+                raise ValueError("Assessment ranges must cover zero through the feature count")
         return self
 
     @property

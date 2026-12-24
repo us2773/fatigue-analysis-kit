@@ -2,9 +2,15 @@ from datetime import datetime, timedelta, timezone
 from itertools import permutations
 
 import pytest
+import yaml
 
-from fatigue_analysis_api.baseline_score import Snapshot, score_measurement, select_baseline
+from fatigue_analysis_api.baseline_score import Snapshot, assess_measurement, select_baseline
 from fatigue_analysis_api.selection import Selection, load_map
+
+
+def ranges():
+    return [dict(min=minimum, max=maximum, message=f"level-{level}", description=f"description-{level}")
+            for level, (minimum, maximum) in enumerate([(0, 2), (3, 4), (5, 6), (7, 8)])]
 
 
 @pytest.fixture
@@ -12,7 +18,7 @@ def selection():
     return Selection(version="261217_test", selected_features=[
         dict(id=f"f{i}", label=f"f{i}", tired_dir="down" if i == 7 else "up")
         for i in range(8)
-    ])
+    ], overall_assessments=ranges())
 
 
 def snapshot(name, values, day=1, user="u", when=None):
@@ -56,10 +62,10 @@ def test_incomplete_or_invalid_measurements_are_excluded(selection, bad):
 def test_feature_specific_threshold_is_respected():
     rules = [dict(id=f"f{i}", label=f"f{i}", tired_dir="up", unchanged=.1,
                   thresholds=[.5], degrees=["", ""]) for i in range(8)]
-    selection = Selection(version="261217_test", selected_features=rules)
+    selection = Selection(version="261217_test", selected_features=rules, overall_assessments=ranges())
     baseline = snapshot("base", [0] * 8)
     current = snapshot("current", [.1] * 4 + [.10001] * 4, 2)
-    assert score_measurement(baseline, current, None, selection).count == 4
+    assert assess_measurement(baseline, current, None, selection).count == 4
 
 
 @pytest.mark.parametrize("count,level", [(0, 0), (2, 0), (3, 1), (4, 1),
@@ -68,8 +74,9 @@ def test_score_boundaries_and_tired_direction(selection, count, level):
     baseline = snapshot("base", [0] * 8)
     values = [1 if i < count else 0 for i in range(7)] + [-1 if count == 8 else 0]
     current = snapshot("current", values, 2)
-    result = score_measurement(baseline, current, None, selection)
-    assert (result.count, result.level, result.previous_count, result.trend) == (count, level, None, None)
+    result = assess_measurement(baseline, current, None, selection)
+    assert (result.count, result.message, result.description, result.previous_count, result.trend) == (
+        count, f"level-{level}", f"description-{level}", None, None)
 
 
 @pytest.mark.parametrize("previous_count,current_count,trend", [(2, 4, "increased"),
@@ -78,17 +85,17 @@ def test_previous_and_current_use_same_baseline(selection, previous_count, curre
     baseline = snapshot("base", [5] * 8)
     previous = snapshot("previous", [6 if i < previous_count else 5 for i in range(7)] + [5], 2)
     current = snapshot("current", [6 if i < current_count else 5 for i in range(7)] + [5], 3)
-    result = score_measurement(baseline, current, previous, selection)
+    result = assess_measurement(baseline, current, previous, selection)
     assert (result.count, result.previous_count, result.trend) == (current_count, previous_count, trend)
 
 
 def test_missing_baseline_current_and_previous(selection):
     good = snapshot("good", [1] * 8)
     missing = snapshot("missing", [None] + [1] * 7, 2)
-    assert score_measurement(None, good, None, selection) is None
-    assert score_measurement(missing, good, None, selection) is None
-    assert score_measurement(good, missing, None, selection) is None
-    result = score_measurement(good, good, missing, selection)
+    assert assess_measurement(None, good, None, selection) is None
+    assert assess_measurement(missing, good, None, selection) is None
+    assert assess_measurement(good, missing, None, selection) is None
+    result = assess_measurement(good, good, missing, selection)
     assert result.count == 0 and result.previous_count is None and result.trend is None
 
 
@@ -101,14 +108,11 @@ def test_rejects_cross_user_duplicate_and_invalid_configuration(selection):
     with pytest.raises(ValueError, match="time zone"):
         select_baseline([snapshot("b", [0] * 8, when=datetime(2026, 1, 1))], selection)
     with pytest.raises(ValueError, match="same user"):
-        score_measurement(first, snapshot("b", [0] * 8, user="other"), None, selection)
+        assess_measurement(first, snapshot("b", [0] * 8, user="other"), None, selection)
     bad_direction = Selection(version="261217_test", selected_features=[
         dict(id=f"f{i}", label=f"f{i}", tired_dir="change" if i == 0 else "up") for i in range(8)])
     with pytest.raises(ValueError, match="up or down"):
         select_baseline([first], bad_direction)
-    with pytest.raises(ValueError, match="eight"):
-        select_baseline([first], Selection(version="261217_test", selected_features=[
-            dict(id="f0", label="f0", tired_dir="up")]))
 
 
 def test_current_system_selection_is_compatible():
@@ -117,4 +121,82 @@ def test_current_system_selection_is_compatible():
     one = Snapshot("one", "u", datetime.now(timezone.utc) - timedelta(days=1), features)
     two = Snapshot("two", "u", datetime.now(timezone.utc), features)
     assert select_baseline([two, one], selected) == one
-    assert score_measurement(one, two, one, selected).count == 0
+    result = assess_measurement(one, two, one, selected)
+    assert result.count == 0
+    assert result.message == "元気そうに見えるよ！"
+    assert "ほとんど現れていません" in result.description
+
+
+@pytest.mark.parametrize("feature_count", [1, 3, 9, 12])
+def test_variable_feature_counts_and_configured_number_of_assessments(feature_count):
+    rules = [dict(id=f"f{i}", label=f"f{i}", tired_dir="up") for i in range(feature_count)]
+    assessments = [dict(min=0, max=0, message="unchanged", description="none")]
+    if feature_count:
+        assessments.append(dict(min=1, max=feature_count, message="changed", description="some"))
+    selected = Selection(version="261217_test", selected_features=rules, overall_assessments=assessments)
+    baseline = snapshot("base", [0] * feature_count)
+    current = snapshot("current", [1] * feature_count, 2)
+    assert select_baseline([current, baseline], selected) == baseline
+    result = assess_measurement(baseline, current, None, selected)
+    assert (result.count, result.message, result.description) == (feature_count, "changed", "some")
+
+
+def test_baseline_uses_only_selected_features():
+    selected = Selection(version="261217_test", selected_features=[
+        dict(id="f1", label="f1", tired_dir="up")])
+    older = snapshot("a", [0, 2])
+    newer = snapshot("b", [100, 1], 2)
+    assert select_baseline([older, newer], selected) == newer
+
+
+def test_legacy_selection_can_be_read_and_used_for_baseline_without_assessments():
+    selected = Selection(version="261217_test", selected_features=[
+        dict(id="f0", label="f0", tired_dir="up")])
+    one = snapshot("one", [0])
+    assert select_baseline([one], selected) == one
+    with pytest.raises(ValueError, match="not configured"):
+        assess_measurement(one, one, None, selected)
+
+
+@pytest.mark.parametrize("assessments", [
+    [],
+    [dict(min=0, max=1, message="x", description="x")],
+    [dict(min=0, max=1, message="x", description="x"),
+     dict(min=3, max=3, message="y", description="y")],
+    [dict(min=0, max=2, message="x", description="x"),
+     dict(min=2, max=3, message="y", description="y")],
+    [dict(min=0, max=4, message="x", description="x")],
+    [dict(min=3, max=0, message="x", description="x")],
+    [dict(min=0, max=3, message=" ", description="x")],
+    [dict(min=0, max=3, message="x", description=" ")],
+    [dict(min=False, max=3, message="x", description="x")],
+])
+def test_invalid_assessment_ranges_are_rejected(assessments):
+    rules = [dict(id=f"f{i}", label=f"f{i}", tired_dir="up") for i in range(3)]
+    with pytest.raises(ValueError):
+        Selection(version="261217_test", selected_features=rules, overall_assessments=assessments)
+
+
+def test_loaded_map_changes_feature_count_ranges_and_messages(tmp_path, monkeypatch):
+    monkeypatch.setenv("FF_API_PROJECT_DIR", str(tmp_path))
+    monkeypatch.delenv("FF_SELECTED_FEATURES_MAP", raising=False)
+    path = tmp_path / "api/config/selected_features_map/261217_test/selected_features_map.yaml"
+    path.parent.mkdir(parents=True)
+
+    def write_map(count):
+        config = {
+            "selected_features": [dict(id=f"f{i}", label=f"f{i}", tired_dir="up") for i in range(count)],
+            "overall_assessments": [dict(min=i, max=i, message=f"message-{i}", description=f"description-{i}")
+                                    for i in range(count + 1)],
+        }
+        path.write_text(yaml.safe_dump(config, allow_unicode=True), encoding="utf-8")
+
+    for count in (3, 5):
+        write_map(count)
+        selection = load_map("261217_test")
+        baseline = snapshot("base", [0] * count)
+        current = snapshot("current", [1] * count, 2)
+        assert select_baseline([current, baseline], selection) == baseline
+        assessment = assess_measurement(baseline, current, None, selection)
+        assert (assessment.count, assessment.message, assessment.description) == (
+            count, f"message-{count}", f"description-{count}")
