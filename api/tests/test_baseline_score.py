@@ -209,9 +209,12 @@ def test_loaded_map_changes_feature_count_ranges_and_messages(tmp_path, monkeypa
             count, f"message-{count}", f"description-{count}")
 
 
-def test_proposed_response_example_preserves_existing_shape_and_matches_assessment():
-    path = Path(__file__).parents[1] / "examples/v3-comparisons-with-overall-assessment-proposed.json"
+def test_response_example_preserves_existing_shape_and_matches_assessment():
+    from fatigue_analysis_api.models import MeasurementComparisonsV3
+
+    path = Path(__file__).parents[1] / "examples/v3-comparisons-with-overall-assessment.json"
     data = json.loads(path.read_text(encoding="utf-8"))
+    MeasurementComparisonsV3.model_validate(data)
     original_fields = {key: value for key, value in data.items() if key != "overall_assessment"}
     MeasurementComparisons.model_validate(original_fields)
     baseline_comparison = data["baseline"]

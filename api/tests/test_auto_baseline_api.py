@@ -61,6 +61,82 @@ def test_comparison_response_uses_existing_baseline_before_background_update(con
     assert baseline(path) == "new"
 
 
+def test_overall_assessment_uses_same_pre_update_baseline(configured_v3):
+    client, path = configured_v3
+    response = client.get("/v3/users/u/measurements/new/comparisons",
+                          params={"include_overall_assessment": "true"})
+    assert response.status_code == 200
+    body = response.json()
+    assert body["baseline"]["reference"]["measurement_id"] == "old"
+    assert body["overall_assessment"] == {
+        "message": "元気そうに見えるよ！",
+        "description": "元気そうに見えた以前の表情より、疲れて見える特徴はほとんど現れていません。",
+        "changed_feature_count": 0,
+        "previous_changed_feature_count": 0,
+        "comparison_to_previous": "same",
+    }
+    assert baseline(path) == "new"
+
+
+def test_overall_assessment_counts_against_baseline_not_previous(configured_v3, monkeypatch):
+    client, path = configured_v3
+    monkeypatch.setattr(AutoBaselineService, "update_after_response", lambda *args: None)
+    rules = load_map().selected_features
+    with sqlite3.connect(path) as conn:
+        conn.execute("INSERT INTO measurements (measurement_id,user_id,captured_at) VALUES (?,?,?)",
+                     ("base", "u", "2026-11-30T00:00:00.000000+00:00"))
+        for i, rule in enumerate(rules):
+            tired = -1.0 if rule.tired_dir == "down" else 1.0
+            conn.execute("INSERT INTO measurement_features VALUES (?,?,?)", ("base", rule.id, 0.0))
+            conn.execute("UPDATE measurement_features SET feature_value=? WHERE measurement_id='old' AND feature_id=?",
+                         (tired if i < 3 else 0.0, rule.id))
+            conn.execute("UPDATE measurement_features SET feature_value=? WHERE measurement_id='new' AND feature_id=?",
+                         (tired if i < 5 else 0.0, rule.id))
+        conn.execute("UPDATE user_baselines SET measurement_id='base' WHERE user_id='u'")
+    url = "/v3/users/u/measurements/new/comparisons"
+    normal = client.get(url).json()
+    opted_in = client.get(url, params={"include_overall_assessment": "true"}).json()
+    assessment = opted_in.pop("overall_assessment")
+    assert opted_in == normal
+    assert assessment == {"message": "いつもよりかなり疲れて見えるよ",
+                          "description": "元気そうに見えた以前の表情より、疲れて見える特徴がたくさん現れています。",
+                          "changed_feature_count": 5, "previous_changed_feature_count": 3,
+                          "comparison_to_previous": "more"}
+    assert "overall_assessment" not in client.get(url, params={"include_overall_assessment": "false"}).json()
+
+
+def test_overall_assessment_missing_data(configured_v3, monkeypatch):
+    client, path = configured_v3
+    monkeypatch.setattr(AutoBaselineService, "update_after_response", lambda *args: None)
+    url = "/v3/users/u/measurements/new/comparisons?include_overall_assessment=true"
+    with sqlite3.connect(path) as conn:
+        conn.execute("DELETE FROM user_baselines WHERE user_id='u'")
+    assert client.get(url).json()["overall_assessment"] is None
+    with sqlite3.connect(path) as conn:
+        conn.execute("INSERT INTO user_baselines VALUES ('u','new')")
+        conn.execute("DELETE FROM measurement_features WHERE measurement_id='old' AND feature_id=?",
+                     (load_map().selected_features[0].id,))
+    result = client.get(url).json()["overall_assessment"]
+    assert result["changed_feature_count"] == 0
+    assert result["previous_changed_feature_count"] is None
+    assert result["comparison_to_previous"] is None
+    with sqlite3.connect(path) as conn:
+        conn.execute("DELETE FROM measurement_features WHERE measurement_id='new' AND feature_id=?",
+                     (load_map().selected_features[0].id,))
+    assert client.get(url).json()["overall_assessment"] is None
+
+
+def test_overall_assessment_invalid_configuration_does_not_change_legacy_response(configured_v3, monkeypatch):
+    client, _ = configured_v3
+    monkeypatch.setenv("API_SELECTED_FEATURES_VERSION", "261206_ddi")
+    url = "/v3/users/u/measurements/new/comparisons"
+    assert client.get(url).status_code == 200
+    response = client.get(url, params={"include_overall_assessment": "true"})
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "OVERALL_ASSESSMENT_UNAVAILABLE"
+    assert response.headers["cache-control"] == "no-store"
+
+
 def test_api_reselects_idempotently_without_custom_credentials(configured_v3):
     client, path = configured_v3
     url = "/v3/users/u/baseline/auto-select"

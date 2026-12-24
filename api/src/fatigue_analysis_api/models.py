@@ -135,6 +135,18 @@ class MeasurementComparisons(Contract):
     advise: str | None
 
 
+class OverallAssessmentResponse(Contract):
+    message: str
+    description: str
+    changed_feature_count: int
+    previous_changed_feature_count: int | None
+    comparison_to_previous: Literal["more", "fewer", "same"] | None
+
+
+class MeasurementComparisonsV3(MeasurementComparisons):
+    overall_assessment: OverallAssessmentResponse | None = None
+
+
 class MeasurementSummaryV3(MeasurementSummary):
     tag: str | None = None
 
