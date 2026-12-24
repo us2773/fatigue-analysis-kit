@@ -14,6 +14,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from starlette.requests import ClientDisconnect
 
 from .comparison_routes import comparison_router
+from .auto_baseline import AutoBaselineService, BaselineHistoryChanged
 from .analysis import Analyzer, SampleAnalyzer
 from .analysis_request import parse_analysis_query, validate_upload_headers
 from .compose_analysis import AnalysisExecutionError, ComposeAnalyzer
@@ -105,6 +106,7 @@ def create_app(
     is_v3 = settings.db_schema == "v3"
     store_class = MeasurementStoreV3 if is_v3 else MeasurementStore
     measurements = store_class(settings.data_dir, analyzer.mode)
+    auto_baseline = AutoBaselineService(measurements)
     allowed_pipelines = [analyzer.result_pipeline] if analyzer.mode == "real" else ["daily"]
     busy = asyncio.Lock()
     @asynccontextmanager
@@ -133,7 +135,7 @@ def create_app(
         return response
     v2_router = APIRouter(prefix="/v2")
     app.include_router(comparison_router(measurements))
-    app.include_router(comparison_router(measurements, v3=True))
+    app.include_router(comparison_router(measurements, v3=True, auto_baseline=auto_baseline))
     v3_router = APIRouter(prefix="/v3")
 
     @app.get("/health")
@@ -391,6 +393,21 @@ def create_app(
             return resource_error("MEASUREMENT_FEATURES_EMPTY", "特徴量のない測定は基準に設定できません。", 400)
         response.headers["Cache-Control"] = "no-store"
         return BaselineSelectionV3(measurement_id=baseline.measurement_id, tag=tag)
+
+    @v3_router.post("/users/{user_id}/baseline/auto-select", response_model=BaselineSelectionV3)
+    async def auto_select_baseline(user_id: str):
+        try:
+            status, measurement_id, tag = await asyncio.to_thread(auto_baseline.select_and_update, user_id)
+        except BaselineHistoryChanged:
+            return resource_error("BASELINE_HISTORY_CHANGED", "記録が変更されたため、もう一度実行してください。", 409)
+        except ValueError:
+            return resource_error("BASELINE_SELECTION_INVALID", "基準表情を選定できませんでした。", 422)
+        if status == "user_missing":
+            return resource_error("USER_NOT_FOUND", "指定された利用者が見つかりません。", 404)
+        if status == "no_candidate":
+            return resource_error("BASELINE_CANDIDATE_NOT_FOUND", "基準にできる測定がありません。", 409)
+        return JSONResponse({"measurement_id": measurement_id, "tag": tag},
+                            headers={"Cache-Control": "no-store"})
 
     @v3_router.post("/analyses", response_model=AnalysisResponseV3)
     async def analyze_v3(request: Request):

@@ -1,7 +1,7 @@
 """Identity checks and measurement selection belong to the HTTP caller."""
 from datetime import datetime
 
-from fastapi import APIRouter, Query, Response
+from fastapi import APIRouter, BackgroundTasks, Query, Response
 from fastapi.responses import JSONResponse
 
 from .comparison import ComparisonMethod, compare_measurements
@@ -9,7 +9,7 @@ from .selection import load_map
 from .models import ComparisonResult, MeasurementComparisons
 
 
-def comparison_router(store, *, v3=False):
+def comparison_router(store, *, v3=False, auto_baseline=None):
     router = APIRouter(prefix=f"/v{3 if v3 else 2}/users/{{user_id}}")
 
     def no_features():
@@ -40,7 +40,7 @@ def comparison_router(store, *, v3=False):
         return compare_measurements(reference, target, method, selection)
 
     @router.get("/measurements/{measurement_id}/comparisons", response_model=MeasurementComparisons)
-    def comparisons(user_id: str, measurement_id: str, response: Response):
+    def comparisons(user_id: str, measurement_id: str, response: Response, background_tasks: BackgroundTasks):
         response.headers["Cache-Control"] = "no-store"
         selection = load_map()
         ids = list(selection.labels)
@@ -65,6 +65,8 @@ def comparison_router(store, *, v3=False):
                 if v3 and not store.has_features(mid):
                     return no_features()
                 result[key] = compare_measurements(reference, target, method, selection)
+        if v3 and auto_baseline is not None:
+            background_tasks.add_task(auto_baseline.update_after_response, user_id)
         return result
 
     return router
